@@ -82,14 +82,16 @@
         </div>
       </div>
 
-      <form data-placeholder-form data-success-target="contactSuccess">
+      <form method="post" action="https://formspree.io/f/mvkaywyv" data-placeholder-form data-success-target="contactSuccess">
         <h2 style="margin:0 0 14px">Send a message</h2>
+        <input type="text" name="_gotcha" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px">
+        <input type="hidden" name="_subject" value="Contact message from scholars.quest">
 
         <label class="field">
           <span class="label">Name</span>
           <span class="field-box">
             <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
-            <input type="text" placeholder="Your name">
+            <input type="text" name="name" autocomplete="name" placeholder="Your name">
           </span>
         </label>
 
@@ -97,14 +99,14 @@
           <span class="label">Email</span>
           <span class="field-box">
             <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
-            <input type="email" placeholder="you@example.com" required>
+            <input type="email" name="email" autocomplete="email" placeholder="you@example.com" required>
           </span>
         </label>
 
         <label class="field">
           <span class="label">What&rsquo;s this about?</span>
           <span class="field-box">
-            <select>
+            <select name="topic">
               <option>Starting tutoring</option>
               <option>Scheduling</option>
               <option>Test prep</option>
@@ -117,11 +119,10 @@
 
         <label class="field">
           <span class="label">Message</span>
-          <textarea class="textbox" rows="5" placeholder="Tell us a bit about your child's grade and what they're finding hard"></textarea>
+          <textarea class="textbox" name="message" rows="5" placeholder="Tell us a bit about your child's grade and what they're finding hard"></textarea>
         </label>
 
         <button type="submit" class="btn btn-block btn-primary btn-pop" style="margin-bottom:14px">Send message</button>
-        <p class="form-note">This form isn&rsquo;t connected to an inbox yet. Wire it to a form service, or use the email and phone opposite in the meantime.</p>
       </form>
     </div>
   </div>

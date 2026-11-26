@@ -25,10 +25,10 @@ close-match substitution already used for the fonts (see `tokens/fonts.css`
 in the design bundle).
 
 ## Still needs your attention
-- **Images**: the home, Math and English hero photos are real (`assets/hero-home.jpg`, `assets/hero-math.jpg`, `assets/hero-english.jpg`). The About page founder portrait is still a placeholder box — swap the `.image-slot` div in `about.html` for a real `<img>` (see `.hero-photo` in `css/style.css` for the pattern) once you have one.
-- **Forms don't submit anywhere yet.** `contact.html` and `demo.html` show a "success" message on submit (nice for previewing), but nothing is actually sent. Wire the `<form>` up to Formspree/Getform, or point it at your booking system, before relying on it.
+- **Images**: the home, Math and English hero photos are real (`assets/hero-home.jpg`, `assets/hero-math.jpg`, `assets/hero-english.jpg`), and so is the About page founder portrait (`assets/founder-kathni-patel.jpg`, cropped 4:5 from the original).
+- **Forms** (`contact.html`, `demo.html`) post with `fetch` (see `js/main.js`) to a Formspree endpoint set in each `<form action>`, and show the success message only if the request succeeds (otherwise an error with the email/phone). Both currently use the same endpoint; a hidden `_subject` field tells the emails apart, and `_gotcha` is a spam honeypot. Submissions are processed by Formspree, which the privacy policy discloses.
 - **Login button** links to `login.html`, which explains the portal is in development. Point it at the real portal once that's live.
-- **Home hero still shows the "Session notes · Grade 5" card and "200+ students" chip** next to the hero photo. The design chat log briefly discussed removing this pairing, but the exported `.dc.html` kept it — this build matches the exported file. Delete `.hero-proof-row` in `index.html` if you'd rather drop it.
+- **Home hero**: the "200+ students" chip was removed (the number already appears in the stats strip). The "Session notes" card remains and is labeled "Example". The "80%" stat carries a footnote ("Based on Scholar's Quest's own records. Individual results vary."). Make sure that wording matches the data you actually hold.
 
 ## Local preview
 ```
