@@ -306,8 +306,8 @@ textarea.textbox:focus{border-color:var(--sq-teal-500);box-shadow:0 0 0 4px var(
 .check-label input:checked ~ .check-box{background:var(--sq-teal-500);border-color:var(--sq-teal-500)}
 .form-note{font-size:12.5px;font-weight:600;color:var(--text-muted);margin:0}
 .form-error{font-size:14px;font-weight:700;color:var(--sq-pink-700);margin:0 0 14px}
-.footnote{font-size:12.5px;font-weight:600;color:var(--sq-grey-600);margin:0;padding:0 24px 18px;max-width:var(--max-width);margin-left:auto;margin-right:auto}
-.stats-band .footnote{color:rgba(20,18,24,.72);padding-bottom:32px}
+.footnote{font-size:12px;font-weight:600;line-height:1.5;letter-spacing:.01em;text-align:center;color:var(--sq-grey-600);max-width:var(--max-width);margin:-10px auto 0;padding:0 24px 22px}
+.stats-band .footnote{text-align:left;color:rgba(20,18,24,.7);margin-top:-24px;padding-bottom:36px}
 
 .alert{display:flex;gap:12px;align-items:flex-start;padding:16px 18px;border-radius:var(--radius-md);border:1px solid var(--sq-success-border);background:var(--sq-success-soft);color:var(--sq-success-fg)}
 .alert .icon{margin-top:2px;flex:none}
