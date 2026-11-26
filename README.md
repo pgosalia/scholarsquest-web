@@ -15,6 +15,9 @@ build that previously lived at the repo root (removed in the "Delete v3" commit)
 - `css/style.css` — the cream "Scholar's Quest" theme; all colors/spacing/shadows are CSS variables at the top, copied from the design system's tokens
 - `js/main.js` — mobile nav toggle, the testimonial carousel, the Math/English "tap a topic" definitions, footer year, and a client-side "success" state for the two placeholder forms
 - `assets/logo-primary.png`, `assets/logo-white.png` — the real wordmark, used in the header and footer
+- `404.html`, `robots.txt`, `sitemap.xml` — not-found page, crawler rules, and the page list for search engines (add new pages to the sitemap)
+- `favicon.ico`, `apple-touch-icon.png`, `assets/favicon-32.png` — browser-tab and home-screen icons, cut from the cap-and-smiley mark in the logo
+- `_build/` — the header/footer/head stitcher (see below). Underscore folders aren't published by GitHub Pages.
 
 ## Icons
 The design references Lucide icons fetched live from a CDN inside the canvas
@@ -29,6 +32,17 @@ in the design bundle).
 - **Forms** (`contact.html`, `demo.html`) post with `fetch` (see `js/main.js`) to a Formspree endpoint set in each `<form action>`, and show the success message only if the request succeeds (otherwise an error with the email/phone). Both currently use the same endpoint; a hidden `_subject` field tells the emails apart, and `_gotcha` is a spam honeypot. Submissions are processed by Formspree, which the privacy policy discloses.
 - **Login button** links to `login.html`, which explains the portal is in development. Point it at the real portal once that's live.
 - **Home hero**: the "200+ students" chip was removed (the number already appears in the stats strip). The "Session notes" card remains and is labeled "Example". The "80%" stat carries a footnote ("Based on Scholar's Quest's own records. Individual results vary."). Make sure that wording matches the data you actually hold.
+
+## Shared header, footer and head
+The header, footer, `<head>` links (icons, fonts, stylesheet) and the `main.js` tag are the same on every page, so they live once in `_build/partials/` and are stitched into each page between `<!-- build:... -->` markers. To change the nav, footer text, fonts or icons:
+
+```
+# edit _build/partials/header.html (or footer.html, head.html, scripts.html)
+node _build/build.mjs          # rewrites every page in place
+node _build/build.mjs --check  # exits 1 if any page is out of date
+```
+
+Don't hand-edit anything between the markers; it is overwritten on the next build. The output is plain HTML, so GitHub Pages still needs no build step. When `css/style.css`, `js/main.js` or an image changes under the same filename, bump `VERSION` at the top of `_build/build.mjs` and rebuild, so browsers and Cloudflare fetch the new copy. (Hero image links in `index.html`, `math.html`, `english.html` and `about.html` carry the same `?v=` by hand.)
 
 ## Local preview
 ```
