@@ -303,6 +303,13 @@
     }).then(function (res) {
       if (res.status === 401) { signOut('Your session ended. Please sign in again.'); throw null; }
       if (!res.ok) return res.json().catch(function () { return {}; }).then(function (d) { throw new Error(d.error || 'Something went wrong.'); });
+      var removed = Number(res.headers.get('X-Redacted')) || 0;
+      if (removed) {
+        var note = document.createElement('div');
+        note.className = 'chat-note';
+        note.textContent = 'Removed ' + removed + (removed === 1 ? ' email or phone number' : ' emails or phone numbers') + ' before sending, to protect student privacy.';
+        log.insertBefore(note, bot);
+      }
       var reader = res.body.getReader();
       var decoder = new TextDecoder();
       function pump() {

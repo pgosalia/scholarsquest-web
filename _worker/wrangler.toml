@@ -1,4 +1,4 @@
-# Cloudflare Worker for the tutor assistant. Setup steps are in worker/README.md.
+# Cloudflare Worker for the tutor assistant. Setup steps are in _worker/README.md.
 name = "scholarsquest-tutor-assistant"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
@@ -7,6 +7,23 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 # Sites allowed to call this Worker. Add http://localhost:8000 while testing locally.
 ALLOWED_ORIGINS = "https://scholars.quest,https://www.scholars.quest"
+# Most questions one tutor can ask per day (resets at midnight UTC).
+DAILY_MESSAGES_PER_TUTOR = "150"
+
+# Guardrails. Cloudflare creates these automatically on `wrangler deploy`.
+# namespace_id is any number unique to this account's rate limiters.
+[[ratelimits]]
+name = "LOGIN_LIMITER"   # sign-in attempts per IP address
+namespace_id = "41001"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "CHAT_LIMITER"    # questions per tutor
+namespace_id = "41002"
+simple = { limit = 12, period = 60 }
+
+[[kv_namespaces]]
+binding = "USAGE"        # daily question counts per tutor
 
 # Secrets (not stored here). Set each with: npx wrangler secret put <NAME>
 #   ANTHROPIC_API_KEY, TUTOR_CODES, SESSION_SECRET

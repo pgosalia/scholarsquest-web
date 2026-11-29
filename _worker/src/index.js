@@ -8,7 +8,15 @@
 //   ANTHROPIC_API_KEY  the Claude API key
 //   TUTOR_CODES        JSON map of access code -> tutor name, e.g. {"k7p-ra9-mxe":"Kathni"}
 //   SESSION_SECRET     long random string used to sign sign-in tokens
-// Plain vars (wrangler.toml): ALLOWED_ORIGINS, comma-separated site origins.
+// Plain vars (wrangler.toml): ALLOWED_ORIGINS, comma-separated site origins;
+//   DAILY_MESSAGES_PER_TUTOR, the most questions one tutor can ask per day.
+//
+// Guardrails (bindings in wrangler.toml; each is skipped if its binding is missing):
+//   LOGIN_LIMITER  sign-in attempts per IP address per minute (stops code guessing)
+//   CHAT_LIMITER   questions per tutor per minute
+//   USAGE          KV store counting each tutor's questions per day
+// Every message is also scrubbed of email addresses, phone numbers and SSNs
+// before it reaches Claude; see redact().
 
 import Anthropic from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT } from "./prompt.js";
@@ -17,13 +25,15 @@ const MODEL = "claude-opus-5-5";
 const SESSION_HOURS = 12;
 const MAX_TURNS = 40; // messages kept per conversation
 const MAX_CHARS = 60_000; // total characters across a conversation
+const MAX_MESSAGE_CHARS = 15_000; // one pasted message (about 6 pages)
+const DEFAULT_DAILY_MESSAGES = 150;
 
 export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
     const allowed = (env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
     const cors = allowed.includes(origin)
-      ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" }
+      ? { "Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": "X-Redacted", Vary: "Origin" }
       : {};
 
     if (request.method === "OPTIONS") {
@@ -53,6 +63,10 @@ export default {
 // ---------- Sign-in ----------
 
 async function login(request, env, cors) {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  if (!(await allowed(env.LOGIN_LIMITER, "login:" + ip))) {
+    return json({ error: "Too many sign-in attempts. Wait a minute and try again." }, 429, cors);
+  }
   const body = await readJson(request);
   const code = typeof body?.code === "string" ? body.code.trim().toLowerCase() : "";
   const codes = tutorCodes(env);
@@ -67,7 +81,7 @@ async function login(request, env, cors) {
   return json({ token: await sign(payload, env.SESSION_SECRET), name }, 200, cors);
 }
 
-// Returns the signed-in tutor's name, or null. A token stops working when it
+// Returns { name, tag } for the signed-in tutor, or null. A token stops working when it
 // expires or when its code is removed from TUTOR_CODES (revoking that tutor).
 async function verify(request, env) {
   const auth = request.headers.get("Authorization") || "";
@@ -84,7 +98,7 @@ async function verify(request, env) {
   }
   if (!payload || payload.exp < Date.now()) return null;
   for (const known of Object.keys(tutorCodes(env))) {
-    if ((await codeTag(known)) === payload.c) return payload.n;
+    if ((await codeTag(known)) === payload.c) return { name: payload.n, tag: payload.c };
   }
   return null;
 }
@@ -92,16 +106,36 @@ async function verify(request, env) {
 // ---------- Chat ----------
 
 async function chat(request, env, cors) {
-  const tutor = await verify(request, env);
-  if (!tutor) return json({ error: "Please sign in again." }, 401, cors);
+  const session = await verify(request, env);
+  if (!session) return json({ error: "Please sign in again." }, 401, cors);
+  const tutor = session.name;
 
   const body = await readJson(request);
-  const messages = cleanMessages(body?.messages);
-  if (!messages) return json({ error: "That conversation couldn't be read. Start a new chat." }, 400, cors);
-  const chars = messages.reduce((n, m) => n + m.content.length, 0);
-  if (messages.length > MAX_TURNS || chars > MAX_CHARS) {
+  const raw = cleanMessages(body?.messages);
+  if (!raw) return json({ error: "That conversation couldn't be read. Start a new chat." }, 400, cors);
+  if (raw[raw.length - 1].content.length > MAX_MESSAGE_CHARS) {
+    return json({ error: "That message is too long. Try pasting a shorter section." }, 413, cors);
+  }
+  const chars = raw.reduce((n, m) => n + m.content.length, 0);
+  if (raw.length > MAX_TURNS || chars > MAX_CHARS) {
     return json({ error: "This chat is getting long. Start a new chat to keep going." }, 413, cors);
   }
+
+  if (!(await allowed(env.CHAT_LIMITER, "chat:" + session.tag))) {
+    return json({ error: "That's a lot of questions in a minute. Wait a moment and try again." }, 429, cors);
+  }
+  if (!(await underDailyLimit(env, session.tag))) {
+    return json({ error: "You've reached today's question limit. It resets at midnight UTC (7 PM Eastern)." }, 429, cors);
+  }
+
+  // Strip contact details from what the tutor typed before Claude sees it.
+  let removed = 0;
+  const messages = raw.map((m, i) => {
+    if (m.role !== "user") return m;
+    const r = redact(m.content);
+    if (i === raw.length - 1) removed = r.count;
+    return { role: m.role, content: r.text };
+  });
 
   // ANTHROPIC_BASE_URL is only set by the tests, to point at a fake API.
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, baseURL: env.ANTHROPIC_BASE_URL || undefined });
@@ -149,8 +183,46 @@ async function chat(request, env, cors) {
   });
 
   return new Response(out, {
-    headers: { ...cors, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    headers: { ...cors, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Redacted": String(removed) },
   });
+}
+
+// ---------- Guardrails ----------
+
+async function allowed(limiter, key) {
+  if (!limiter) return true;
+  const { success } = await limiter.limit({ key });
+  return success;
+}
+
+// Counts questions per tutor per UTC day in KV. Counts are approximate under
+// heavy concurrent use, which is fine for a cost cap.
+async function underDailyLimit(env, tag) {
+  if (!env.USAGE) return true;
+  const limit = Number(env.DAILY_MESSAGES_PER_TUTOR) || DEFAULT_DAILY_MESSAGES;
+  const key = `day:${new Date().toISOString().slice(0, 10)}:${tag}`;
+  const used = Number(await env.USAGE.get(key)) || 0;
+  if (used >= limit) return false;
+  await env.USAGE.put(key, String(used + 1), { expirationTtl: 2 * 86400 });
+  return true;
+}
+
+// Replaces email addresses, US phone numbers and SSNs. Numbers need separators
+// (555-123-4567, (555) 123 4567, 555.123.4567) so plain math answers are left alone.
+const REDACTIONS = [
+  [/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email removed]"],
+  [/(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])/g, "[number removed]"],
+  [/(?<![\w.-])(?:\+?1[ .-])?(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w.-]*\d)/g, "[phone removed]"],
+];
+function redact(text) {
+  let count = 0;
+  for (const [re, label] of REDACTIONS) {
+    text = text.replace(re, () => {
+      count++;
+      return label;
+    });
+  }
+  return { text, count };
 }
 
 // Accepts only plain alternating user/assistant text turns, starting and ending with the user.
@@ -223,4 +295,4 @@ async function sameString(a, b) {
   return diff === 0;
 }
 
-export { cleanMessages, sign, verify };
+export { cleanMessages, redact, sign, verify };
