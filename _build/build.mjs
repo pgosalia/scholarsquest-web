@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "3";
+const VERSION = "4";
 const here = dirname(fileURLToPath(import.meta.url));
 const site = join(here, "..");
 const check = process.argv.includes("--check");
@@ -23,6 +23,7 @@ const PAGES = {
   "math.html": { active: "math", root: "" },
   "english.html": { active: "english", root: "" },
   "about.html": { active: "about", root: "" },
+  "team.html": { active: "team", root: "" },
   "contact.html": { active: "contact", root: "" },
   "demo.html": { active: null, root: "" },
   "login.html": { active: null, root: "" },
