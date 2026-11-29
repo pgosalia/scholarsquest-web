@@ -191,45 +191,102 @@
 
   function isAnswerHeading(t) { return /^(answer key|answers|solutions|answer sheet)\b/i.test(t.replace(/[*_:]/g, '').trim()); }
 
-  function buildPdfContent(src) {
+  // ---- Shared Markdown block parser (used by the chat view and the PDF) ----
+  // Keeps each numbered question's own number, so a list split up by blank
+  // lines, answer choices or work space still reads 1, 2, 3 instead of 1, 1, 1.
+  // Blocks: {type:'h', level, text} {type:'p', lines} {type:'hr'} {type:'code', text}
+  //         {type:'list', ordered, start, items:[text]} (item text may contain \n)
+  var CHOICE_RE = /^\s*(?:[A-Ea-e][.)]|\(?[A-Ea-e]\))\s+/;
+  function parseBlocks(src) {
     var lines = src.replace(/\r\n/g, '\n').split('\n');
-    // Anything before the first heading is chat preamble for the tutor; leave it out.
-    var first = lines.findIndex(function (l) { return /^#{1,6}\s+/.test(l); });
-    if (first > 0) lines = lines.slice(first);
-    var title = 'Worksheet', content = [], para = [], list = null, code = null, titled = false, inKey = false;
-    var hasKey = lines.some(function (l) { var h = l.match(/^#{1,6}\s+(.*)/); return h && isAnswerHeading(h[1]); });
-
-    function flushPara() { if (para.length) { content.push({ text: pdfInline(para.join('\n')), style: 'body' }); para = []; } }
-    function flushList() {
-      if (!list) return;
-      // On worksheets, leave room under each question for the student's work.
-      var gap = hasKey && !inKey && list.ordered ? 34 : 6;
-      var items = list.items.map(function (i) { return { text: pdfInline(i), margin: [0, 0, 0, gap] }; });
-      content.push(list.ordered ? { ol: items, style: 'list' } : { ul: items, style: 'list' });
-      list = null;
+    var blocks = [], para = null, list = null, code = null, blankSince = false;
+    var lastOl = null, sinceOl = []; // for lists that restart at "1." after answer choices
+    function endPara() { if (para) { blocks.push(para); sinceOl.push(para); para = null; } }
+    function endList() { if (list) { blocks.push(list); if (list.ordered) { lastOl = list; sinceOl = []; } list = null; } }
+    function resetOl() { lastOl = null; sinceOl = []; }
+    function onlyChoicesSince() {
+      return sinceOl.every(function (b) { return b.type === 'p' && b.lines.every(function (l) { return CHOICE_RE.test(l) || /^[\s_.]+$/.test(l); }); });
     }
     lines.forEach(function (line) {
-      if (code !== null) {
-        if (/^```/.test(line)) { content.push({ text: pdfSafe(code.join('\n')), style: 'code' }); code = null; } else code.push(line);
+      if (code) {
+        if (/^```/.test(line)) { blocks.push(code); code = null; } else code.text.push(line);
         return;
       }
-      var m;
-      if (/^```/.test(line)) { flushPara(); flushList(); code = []; }
-      else if ((m = line.match(/^(#{1,6})\s+(.*)/))) {
-        flushPara(); flushList();
-        var text = m[2].replace(/\*\*/g, '').trim();
+      var m, indented = /^(\s{2,}|\t)\S/.test(line);
+      if (/^```/.test(line)) { endPara(); endList(); code = { type: 'code', text: [] }; }
+      else if ((m = line.match(/^(#{1,6})\s+(.*)/))) { endPara(); endList(); resetOl(); blocks.push({ type: 'h', level: m[1].length, text: m[2] }); }
+      else if (/^\s*(---+|\*\*\*+|___+)\s*$/.test(line)) { endPara(); endList(); blocks.push({ type: 'hr' }); }
+      else if (list && list.ordered && indented && /^\s*[-*•]\s+/.test(line)) {
+        // A sub-bullet under a numbered question stays part of that question.
+        list.items[list.items.length - 1] += '\n• ' + line.replace(/^\s*[-*•]\s+/, '');
+      }
+      else if ((m = line.match(/^\s*[-*•]\s+(.*)/))) {
+        endPara();
+        if (!list || list.ordered) { endList(); list = { type: 'list', ordered: false, items: [] }; }
+        list.items.push(m[1]);
+      }
+      else if ((m = line.match(/^\s*(\d+)[.)]\s+(.*)/))) {
+        endPara();
+        var n = parseInt(m[1], 10);
+        if (!list || !list.ordered) {
+          endList();
+          // Lazy "1." numbering after a run of answer choices: keep counting.
+          if (n === 1 && lastOl && sinceOl.length && onlyChoicesSince()) n = lastOl.start + lastOl.items.length;
+          list = { type: 'list', ordered: true, start: n, items: [] };
+        }
+        list.items.push(m[2]);
+      }
+      else if (!line.trim()) { endPara(); blankSince = true; return; }
+      else if (list && (indented || !blankSince || (list.ordered && CHOICE_RE.test(line)))) {
+        // Continuation of the last item: answer choices, a hint, a work line.
+        list.items[list.items.length - 1] += '\n' + line.trim();
+      }
+      else {
+        endList();
+        if (!para) para = { type: 'p', lines: [] };
+        para.lines.push(line);
+      }
+      blankSince = false;
+    });
+    if (code) blocks.push(code);
+    endPara(); endList();
+    // A blank line between items of the same list doesn't split it.
+    var merged = [];
+    blocks.forEach(function (b) {
+      var prev = merged[merged.length - 1];
+      if (b.type === 'list' && prev && prev.type === 'list' && prev.ordered === b.ordered &&
+          (!b.ordered || b.start === prev.start + prev.items.length)) {
+        prev.items = prev.items.concat(b.items);
+      } else merged.push(b);
+    });
+    return merged;
+  }
+
+  function buildPdfContent(src) {
+    var blocks = parseBlocks(src);
+    // Anything before the first heading is chat preamble for the tutor; leave it out.
+    var first = blocks.findIndex(function (b) { return b.type === 'h'; });
+    if (first > 0) blocks = blocks.slice(first);
+    var hasKey = blocks.some(function (b) { return b.type === 'h' && isAnswerHeading(b.text); });
+    var title = 'Worksheet', content = [], titled = false, inKey = false;
+
+    blocks.forEach(function (b) {
+      if (b.type === 'h') {
+        var text = b.text.replace(/\*\*/g, '').trim();
         if (!titled) { title = text; titled = true; content.push({ text: pdfSafe(text), style: 'title' }); content.push({ text: '', _nameLine: true }); }
         else if (isAnswerHeading(text)) { inKey = true; content.push({ text: pdfSafe(text), style: 'h2', pageBreak: 'before' }); }
-        else content.push({ text: pdfSafe(text), style: m[1].length <= 2 ? 'h2' : 'h3' });
+        else content.push({ text: pdfSafe(text), style: b.level <= 2 ? 'h2' : 'h3' });
+      } else if (b.type === 'p') {
+        content.push({ text: pdfInline(b.lines.join('\n')), style: 'body' });
+      } else if (b.type === 'code') {
+        content.push({ text: pdfSafe(b.text.join('\n')), style: 'code' });
+      } else if (b.type === 'list') {
+        // On worksheets, leave room under each question for the student's work.
+        var gap = hasKey && !inKey && b.ordered ? 34 : 6;
+        var items = b.items.map(function (i) { return { text: pdfInline(i), margin: [0, 0, 0, gap] }; });
+        content.push(b.ordered ? { ol: items, start: b.start, style: 'list' } : { ul: items, style: 'list' });
       }
-      else if ((m = line.match(/^\s*[-*•]\s+(.*)/))) { flushPara(); if (!list || list.ordered) { flushList(); list = { ordered: false, items: [] }; } list.items.push(m[1]); }
-      else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) { flushPara(); if (!list || !list.ordered) { flushList(); list = { ordered: true, items: [] }; } list.items.push(m[1]); }
-      else if (!line.trim()) { flushPara(); flushList(); }
-      else if (/^\s*(---+|\*\*\*+)\s*$/.test(line)) { flushPara(); flushList(); }
-      else { flushList(); para.push(line); }
     });
-    if (code !== null) content.push({ text: pdfSafe(code.join('\n')), style: 'code' });
-    flushPara(); flushList();
 
     // Worksheets (anything with an answer key) get a Name / Date line under the title.
     var slot = content.findIndex(function (b) { return b._nameLine; });
@@ -355,26 +412,14 @@
       .replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>');
   }
   function renderMarkdown(src) {
-    var lines = src.replace(/\r\n/g, '\n').split('\n');
-    var html = '', para = [], list = null, code = null;
-    function flushPara() { if (para.length) { html += '<p>' + para.map(inline).join('<br>') + '</p>'; para = []; } }
-    function flushList() { if (list) { html += '<' + list.tag + '>' + list.items.map(function (i) { return '<li>' + inline(i) + '</li>'; }).join('') + '</' + list.tag + '>'; list = null; } }
-    lines.forEach(function (line) {
-      if (code !== null) {
-        if (/^```/.test(line)) { html += '<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>'; code = null; }
-        else code.push(line);
-        return;
-      }
-      var m;
-      if (/^```/.test(line)) { flushPara(); flushList(); code = []; }
-      else if ((m = line.match(/^#{1,6}\s+(.*)/))) { flushPara(); flushList(); html += '<h4>' + inline(m[1]) + '</h4>'; }
-      else if ((m = line.match(/^\s*[-*•]\s+(.*)/))) { flushPara(); if (!list || list.tag !== 'ul') { flushList(); list = { tag: 'ul', items: [] }; } list.items.push(m[1]); }
-      else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) { flushPara(); if (!list || list.tag !== 'ol') { flushList(); list = { tag: 'ol', items: [] }; } list.items.push(m[1]); }
-      else if (!line.trim()) { flushPara(); flushList(); }
-      else { flushList(); para.push(line); }
-    });
-    if (code !== null) html += '<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>';
-    flushPara(); flushList();
-    return html;
+    return parseBlocks(src).map(function (b) {
+      if (b.type === 'h') return '<h4>' + inline(b.text) + '</h4>';
+      if (b.type === 'p') return '<p>' + b.lines.map(inline).join('<br>') + '</p>';
+      if (b.type === 'hr') return '';
+      if (b.type === 'code') return '<pre><code>' + escapeHtml(b.text.join('\n')) + '</code></pre>';
+      var tag = b.ordered ? 'ol' : 'ul';
+      var open = b.ordered && b.start !== 1 ? '<ol start="' + b.start + '">' : '<' + tag + '>';
+      return open + b.items.map(function (i) { return '<li>' + i.split('\n').map(inline).join('<br>') + '</li>'; }).join('') + '</' + tag + '>';
+    }).join('');
   }
 })();

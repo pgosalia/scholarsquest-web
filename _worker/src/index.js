@@ -142,7 +142,9 @@ async function chat(request, env, cors) {
   const stream = client.beta.messages.stream({
     model: MODEL,
     max_tokens: 16000,
-    output_config: { effort: "medium" },
+    // "low" is Anthropic's suggested starting point for content generation on
+    // Sonnet 5.5: it thinks less before writing, which is most of the cost saving.
+    output_config: { effort: "low" },
     // Prompt caching. The marker on the system prompt caches the instructions
     // (shared by every tutor); this top-level marker also caches the chat so far,
     // so each follow-up question only pays full price for the new message.
