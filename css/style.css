@@ -380,6 +380,7 @@ textarea.textbox:focus{border-color:var(--sq-teal-500);box-shadow:0 0 0 4px var(
 .chat-msg-bot code{font-family:var(--font-mono);font-size:13.5px;background:var(--sq-grey-100);padding:1px 5px;border-radius:var(--radius-xs)}
 .chat-msg-bot pre{background:var(--sq-grey-100);padding:12px 14px;border-radius:var(--radius-sm);overflow-x:auto;margin:0 0 10px}
 .chat-msg-bot pre code{background:none;padding:0}
+.chat-note{align-self:flex-end;font-size:12.5px;font-weight:700;color:var(--text-muted);margin-top:-10px}
 .chat-msg-bot.is-thinking{color:var(--text-muted);font-style:italic}
 .chat-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .chat-action{background:var(--sq-white);border:1px solid var(--border-default);border-radius:var(--radius-pill);padding:6px 14px;font:inherit;font-size:13px;font-weight:800;color:var(--sq-teal-700);cursor:pointer}

@@ -63,6 +63,23 @@ Commit and push, and the tutor login page goes live.
   the page asks the tutor to start a new chat.
 - Nothing is stored: conversations live only in the tutor's browser tab.
 
+## Guardrails
+
+- **Sign-in:** at most 10 attempts per minute from one IP address, so codes can't be guessed.
+- **Cost:** each tutor can ask at most 12 questions a minute and 150 a day
+  (`DAILY_MESSAGES_PER_TUTOR` in `wrangler.toml`; resets at midnight UTC). Keep a
+  monthly spend limit in the Claude Console as the final backstop.
+- **Size:** one message can be up to 15,000 characters; a whole chat up to 40 messages / 60,000 characters.
+- **Privacy:** email addresses, US phone numbers and SSNs are replaced with
+  "[email removed]" / "[phone removed]" before Claude sees them, and the page tells the tutor.
+  Nothing is stored apart from the daily question counts.
+- **Content** (`src/prompt.js`): K-12-appropriate material only, no writing students'
+  graded work, ignores instructions hidden in pasted text, safeguarding guidance if a
+  student may be at risk, stays on tutoring. If Claude declines on safety grounds, the
+  request is retried on a fallback model; if that declines too, the tutor sees a short notice.
+
+The rate limits and the KV store are created automatically by `npx wrangler deploy`.
+
 ## Changing the assistant
 
 - What it does and how it answers: `src/prompt.js`.
