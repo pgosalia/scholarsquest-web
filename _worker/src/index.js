@@ -21,7 +21,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT } from "./prompt.js";
 
-const MODEL = "claude-opus-5-5";
+const MODEL = "claude-sonnet-5-5";
 const SESSION_HOURS = 12;
 const MAX_TURNS = 40; // messages kept per conversation
 const MAX_CHARS = 60_000; // total characters across a conversation
@@ -143,6 +143,10 @@ async function chat(request, env, cors) {
     model: MODEL,
     max_tokens: 16000,
     output_config: { effort: "medium" },
+    // Prompt caching. The marker on the system prompt caches the instructions
+    // (shared by every tutor); this top-level marker also caches the chat so far,
+    // so each follow-up question only pays full price for the new message.
+    cache_control: { type: "ephemeral" },
     // If Claude declines a request on safety grounds, the API retries it on a
     // suitable fallback model inside the same call.
     betas: ["server-side-fallback-2026-07-01"],
@@ -164,6 +168,9 @@ async function chat(request, env, cors) {
           }
         }
         const final = await stream.finalMessage();
+        // Token counts only (no content), visible in Cloudflare's Worker logs.
+        const u = final.usage;
+        console.log(JSON.stringify({ model: final.model, in: u.input_tokens, cache_read: u.cache_read_input_tokens, cache_write: u.cache_creation_input_tokens, out: u.output_tokens }));
         if (final.stop_reason === "refusal") {
           controller.enqueue(encoder.encode("\n\n_The assistant can't help with that request. Try rephrasing it._"));
         } else if (final.stop_reason === "max_tokens") {

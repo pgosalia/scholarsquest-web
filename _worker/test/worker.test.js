@@ -70,7 +70,9 @@ test("chat streams the reply and sends the right request", async () => {
   const res = await post("/api/chat", { messages: [{ role: "user", content: "What is 2+2?" }] }, { Authorization: `Bearer ${token}` });
   assert.equal(res.status, 200);
   assert.equal(await res.text(), "2 + 2 = 4");
-  assert.equal(lastBody.json.model, "claude-opus-5-5");
+  assert.equal(lastBody.json.model, "claude-sonnet-5-5");
+  assert.deepEqual(lastBody.json.cache_control, { type: "ephemeral" });
+  assert.deepEqual(lastBody.json.system[0].cache_control, { type: "ephemeral" });
   assert.equal(lastBody.json.fallbacks, "default");
   assert.match(lastBody.headers["anthropic-beta"], /server-side-fallback-2026-07-01/);
   assert.match(lastBody.json.system[1].text, /Kathni/);

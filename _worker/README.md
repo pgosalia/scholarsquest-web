@@ -56,9 +56,14 @@ Commit and push, and the tutor login page goes live.
 ## Costs and limits
 
 - Cloudflare Workers' free plan covers 100,000 requests a day.
-- Claude usage is billed to the API key. The Worker uses Claude Opus 5.5
-  (`MODEL` in `src/index.js`). A typical request costs a few cents; set a spend
-  limit in the Claude Console to cap it.
+- Claude usage is billed to the API key. The Worker uses Claude Sonnet 5.5
+  (`MODEL` in `src/index.js`; `claude-opus-5-5` is more capable at twice the
+  price, `claude-haiku-5-5` much cheaper but weaker on hard math). A typical
+  worksheet costs about 3-4 cents; set a spend limit in the Claude Console to cap it.
+- Prompt caching is on: the instructions and the chat so far are cached for 5
+  minutes, so follow-up questions in the same chat cost much less. Each request
+  logs its token counts (no content) to the Worker's logs in the Cloudflare
+  dashboard, so you can see cache hits (`cache_read`).
 - Each conversation is capped at 40 messages / 60,000 characters, after which
   the page asks the tutor to start a new chat.
 - Nothing is stored: conversations live only in the tutor's browser tab.
