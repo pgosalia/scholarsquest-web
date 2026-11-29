@@ -161,7 +161,7 @@
     if (!pdfReady) {
       pdfReady = loadScript(PDFMAKE + 'pdfmake.min.js')
         .then(function () { return loadScript(PDFMAKE + 'vfs_fonts.js'); })
-        .then(function () { return toDataUrl('assets/logo-primary.png'); })
+        .then(function () { return toDataUrl('assets/logo-pdf.png'); }) // high-res logo for print
         .catch(function (err) { pdfReady = null; throw err; });
     }
     return pdfReady;
@@ -256,7 +256,7 @@
         pageMargins: [54, 92, 54, 60],
         info: { title: doc.title, author: 'Scholar’s Quest' },
         header: function () {
-          return { columns: [{ text: '' }, { image: logo, width: 112 }], margin: [54, 26, 54, 0] };
+          return { columns: [{ text: '' }, { image: logo, width: 120 }], margin: [54, 26, 54, 0] };
         },
         footer: function (page, pages) {
           return {
