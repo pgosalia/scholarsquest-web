@@ -1,0 +1,12 @@
+# Cloudflare Worker for the tutor assistant. Setup steps are in worker/README.md.
+name = "scholarsquest-tutor-assistant"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# Sites allowed to call this Worker. Add http://localhost:8000 while testing locally.
+ALLOWED_ORIGINS = "https://scholars.quest,https://www.scholars.quest"
+
+# Secrets (not stored here). Set each with: npx wrangler secret put <NAME>
+#   ANTHROPIC_API_KEY, TUTOR_CODES, SESSION_SECRET
