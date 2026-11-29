@@ -108,15 +108,177 @@
     return el;
   }
 
-  function addCopyButton(el, text) {
-    var b = document.createElement('button');
-    b.type = 'button'; b.className = 'chat-copy'; b.textContent = 'Copy';
-    b.addEventListener('click', function () {
-      navigator.clipboard.writeText(text).then(function () {
-        b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500);
-      }, function () { b.textContent = 'Couldn’t copy'; });
+  function addActions(el, text) {
+    var row = document.createElement('div');
+    row.className = 'chat-actions';
+
+    var pdf = document.createElement('button');
+    pdf.type = 'button'; pdf.className = 'chat-action'; pdf.textContent = 'Download PDF';
+    pdf.addEventListener('click', function () {
+      pdf.disabled = true; pdf.textContent = 'Making PDF…';
+      downloadPdf(text).then(function () {
+        pdf.textContent = 'Download PDF';
+      }, function (err) {
+        console.error(err);
+        pdf.textContent = 'Couldn’t make PDF. Try again';
+      }).then(function () { pdf.disabled = false; });
     });
-    el.appendChild(b);
+
+    var copy = document.createElement('button');
+    copy.type = 'button'; copy.className = 'chat-action'; copy.textContent = 'Copy text';
+    copy.addEventListener('click', function () {
+      navigator.clipboard.writeText(text).then(function () {
+        copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy text'; }, 1500);
+      }, function () { copy.textContent = 'Couldn’t copy'; });
+    });
+
+    row.appendChild(pdf); row.appendChild(copy);
+    el.appendChild(row);
+  }
+
+  // ---- PDF handouts -------------------------------------------------------
+  // Builds a printable PDF from a reply with pdfmake (vendored in js/vendor,
+  // loaded only when a tutor first asks for a PDF). Layout: logo top right on
+  // every page, title, Name/Date line for worksheets, answer key on its own page.
+  var PDFMAKE = 'js/vendor/pdfmake-0.2.20/';
+  var pdfReady = null;
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = src; s.onload = resolve; s.onerror = function () { reject(new Error('Could not load ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  function toDataUrl(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('Could not load logo');
+      return r.blob();
+    }).then(function (blob) {
+      return new Promise(function (resolve) { var fr = new FileReader(); fr.onload = function () { resolve(fr.result); }; fr.readAsDataURL(blob); });
+    });
+  }
+  function loadPdfTools() {
+    if (!pdfReady) {
+      pdfReady = loadScript(PDFMAKE + 'pdfmake.min.js')
+        .then(function () { return loadScript(PDFMAKE + 'vfs_fonts.js'); })
+        .then(function () { return toDataUrl('assets/logo-primary.png'); })
+        .catch(function (err) { pdfReady = null; throw err; });
+    }
+    return pdfReady;
+  }
+
+  // The bundled font (Roboto) lacks a few symbols; swap in readable text.
+  var PDF_SWAPS = { '\u2153': '1/3', '\u2154': '2/3', '\u215B': '1/8', '\u2192': '->', '\u2190': '<-', '\u2220': 'angle ', '\u25B3': 'triangle ', '\u2234': 'so ' };
+  function pdfSafe(s) {
+    return s.replace(/[⅓⅔⅛→←∠△∴]/g, function (c) { return PDF_SWAPS[c]; });
+  }
+
+  // **bold**, *italic* / _italic_, `code` -> pdfmake inline runs.
+  function pdfInline(s) {
+    var runs = [], re = /(\*\*([^*]+)\*\*|`([^`]+)`|(^|[^*\w])\*([^*\n]+)\*(?!\w)|(^|[^_\w])_([^_\n]+)_(?!\w))/g, last = 0, m;
+    s = pdfSafe(s);
+    while ((m = re.exec(s))) {
+      var lead = m[4] || m[6] || '';
+      if (m.index + lead.length > last) runs.push({ text: s.slice(last, m.index) + lead });
+      if (m[2] != null) runs.push({ text: m[2], bold: true });
+      else if (m[3] != null) runs.push({ text: m[3], background: '#F5F1F3' });
+      else runs.push({ text: m[5] != null ? m[5] : m[7], italics: true });
+      last = re.lastIndex;
+    }
+    if (last < s.length) runs.push({ text: s.slice(last) });
+    return runs.length ? runs : [{ text: '' }];
+  }
+
+  function isAnswerHeading(t) { return /^(answer key|answers|solutions|answer sheet)\b/i.test(t.replace(/[*_:]/g, '').trim()); }
+
+  function buildPdfContent(src) {
+    var lines = src.replace(/\r\n/g, '\n').split('\n');
+    // Anything before the first heading is chat preamble for the tutor; leave it out.
+    var first = lines.findIndex(function (l) { return /^#{1,6}\s+/.test(l); });
+    if (first > 0) lines = lines.slice(first);
+    var title = 'Worksheet', content = [], para = [], list = null, code = null, titled = false, inKey = false;
+    var hasKey = lines.some(function (l) { var h = l.match(/^#{1,6}\s+(.*)/); return h && isAnswerHeading(h[1]); });
+
+    function flushPara() { if (para.length) { content.push({ text: pdfInline(para.join('\n')), style: 'body' }); para = []; } }
+    function flushList() {
+      if (!list) return;
+      // On worksheets, leave room under each question for the student's work.
+      var gap = hasKey && !inKey && list.ordered ? 34 : 6;
+      var items = list.items.map(function (i) { return { text: pdfInline(i), margin: [0, 0, 0, gap] }; });
+      content.push(list.ordered ? { ol: items, style: 'list' } : { ul: items, style: 'list' });
+      list = null;
+    }
+    lines.forEach(function (line) {
+      if (code !== null) {
+        if (/^```/.test(line)) { content.push({ text: pdfSafe(code.join('\n')), style: 'code' }); code = null; } else code.push(line);
+        return;
+      }
+      var m;
+      if (/^```/.test(line)) { flushPara(); flushList(); code = []; }
+      else if ((m = line.match(/^(#{1,6})\s+(.*)/))) {
+        flushPara(); flushList();
+        var text = m[2].replace(/\*\*/g, '').trim();
+        if (!titled) { title = text; titled = true; content.push({ text: pdfSafe(text), style: 'title' }); content.push({ text: '', _nameLine: true }); }
+        else if (isAnswerHeading(text)) { inKey = true; content.push({ text: pdfSafe(text), style: 'h2', pageBreak: 'before' }); }
+        else content.push({ text: pdfSafe(text), style: m[1].length <= 2 ? 'h2' : 'h3' });
+      }
+      else if ((m = line.match(/^\s*[-*•]\s+(.*)/))) { flushPara(); if (!list || list.ordered) { flushList(); list = { ordered: false, items: [] }; } list.items.push(m[1]); }
+      else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) { flushPara(); if (!list || !list.ordered) { flushList(); list = { ordered: true, items: [] }; } list.items.push(m[1]); }
+      else if (!line.trim()) { flushPara(); flushList(); }
+      else if (/^\s*(---+|\*\*\*+)\s*$/.test(line)) { flushPara(); flushList(); }
+      else { flushList(); para.push(line); }
+    });
+    if (code !== null) content.push({ text: pdfSafe(code.join('\n')), style: 'code' });
+    flushPara(); flushList();
+
+    // Worksheets (anything with an answer key) get a Name / Date line under the title.
+    var slot = content.findIndex(function (b) { return b._nameLine; });
+    if (slot !== -1) {
+      if (hasKey) {
+        content[slot] = {
+          columns: [
+            { text: 'Name: ________________________________', style: 'nameLine' },
+            { text: 'Date: ________________', style: 'nameLine', width: 'auto' }
+          ], columnGap: 24, margin: [0, 4, 0, 18]
+        };
+      } else content.splice(slot, 1);
+    }
+    if (!titled) content.unshift({ text: title, style: 'title' });
+    return { title: title, content: content };
+  }
+
+  function downloadPdf(text) {
+    return loadPdfTools().then(function (logo) {
+      var doc = buildPdfContent(text);
+      var file = (doc.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'worksheet') + '.pdf';
+      window.pdfMake.createPdf({
+        pageSize: 'LETTER',
+        pageMargins: [54, 92, 54, 60],
+        info: { title: doc.title, author: 'Scholar’s Quest' },
+        header: function () {
+          return { columns: [{ text: '' }, { image: logo, width: 112 }], margin: [54, 26, 54, 0] };
+        },
+        footer: function (page, pages) {
+          return {
+            columns: [
+              { text: 'scholars.quest', color: '#8E8796', fontSize: 9 },
+              { text: 'Page ' + page + ' of ' + pages, alignment: 'right', color: '#8E8796', fontSize: 9 }
+            ], margin: [54, 24, 54, 0]
+          };
+        },
+        content: doc.content,
+        defaultStyle: { font: 'Roboto', fontSize: 11.5, lineHeight: 1.3, color: '#2C2833' },
+        styles: {
+          title: { fontSize: 20, bold: true, color: '#141218', margin: [0, 0, 0, 10] },
+          nameLine: { fontSize: 11, color: '#4B4551' },
+          h2: { fontSize: 14.5, bold: true, color: '#177F7D', margin: [0, 14, 0, 6] },
+          h3: { fontSize: 12.5, bold: true, color: '#141218', margin: [0, 10, 0, 4] },
+          body: { margin: [0, 0, 0, 8] },
+          list: { margin: [0, 2, 0, 10] },
+          code: { fontSize: 10.5, background: '#F5F1F3', margin: [0, 0, 0, 10] }
+        }
+      }).download(file);
+    });
   }
 
   form.addEventListener('submit', function (e) {
@@ -158,7 +320,7 @@
     }).then(function () {
       if (reply) {
         history.push({ role: 'assistant', content: reply });
-        addCopyButton(bot, reply);
+        addActions(bot, reply);
       } else {
         history.pop(); bot.remove();
       }
