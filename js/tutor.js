@@ -127,7 +127,7 @@
     var copy = document.createElement('button');
     copy.type = 'button'; copy.className = 'chat-action'; copy.textContent = 'Copy text';
     copy.addEventListener('click', function () {
-      navigator.clipboard.writeText(text).then(function () {
+      navigator.clipboard.writeText(plainLinks(text)).then(function () {
         copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy text'; }, 1500);
       }, function () { copy.textContent = 'Couldn’t copy'; });
     });
@@ -176,7 +176,7 @@
   // **bold**, *italic* / _italic_, `code` -> pdfmake inline runs.
   function pdfInline(s) {
     var runs = [], re = /(\*\*([^*]+)\*\*|`([^`]+)`|(^|[^*\w])\*([^*\n]+)\*(?!\w)|(^|[^_\w])_([^_\n]+)_(?!\w))/g, last = 0, m;
-    s = pdfSafe(s);
+    s = pdfSafe(plainLinks(s));
     while ((m = re.exec(s))) {
       var lead = m[4] || m[6] || '';
       if (m.index + lead.length > last) runs.push({ text: s.slice(last, m.index) + lead });
@@ -400,12 +400,52 @@
     });
   });
 
+  // ---- Worksheet library ---------------------------------------------------
+  // Claude links library sheets as [Title](worksheet:<id>). The PDFs are private,
+  // so a click fetches the file with the tutor's sign-in and opens it in a new tab.
+  var WS_LINK = /\[([^\]\n]+)\]\(worksheet:([a-z0-9-]{1,120})\)/g;
+  function plainLinks(s) { return s.replace(WS_LINK, '$1'); }
+
+  log.addEventListener('click', function (e) {
+    var link = e.target.closest('.ws-link');
+    if (!link) return;
+    e.preventDefault();
+    if (link.classList.contains('is-loading')) return;
+    // Open the tab now, while the click still counts, so pop-up blockers allow it.
+    var tab = window.open('', '_blank');
+    if (tab) tab.document.title = 'Opening worksheet…';
+    link.classList.add('is-loading');
+    link.removeAttribute('data-error');
+    fetch(API + '/api/worksheets/' + encodeURIComponent(link.getAttribute('data-ws')), {
+      headers: { Authorization: 'Bearer ' + load(TOKEN_KEY) }
+    }).then(function (res) {
+      if (res.status === 401) { signOut('Your session ended. Please sign in again.'); throw null; }
+      if (!res.ok) return res.json().catch(function () { return {}; }).then(function (d) { throw new Error(d.error || 'Couldn’t open that worksheet.'); });
+      var name = (res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
+      return res.blob().then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        if (tab) tab.location.href = url;
+        else { // pop-up blocked: download instead
+          var a = document.createElement('a');
+          a.href = url; a.download = name ? name[1] : 'worksheet.pdf';
+          document.body.appendChild(a); a.click(); a.remove();
+        }
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      });
+    }).catch(function (err) {
+      if (tab) tab.close();
+      if (err === null) return;
+      link.setAttribute('data-error', err && err.message && err.message !== 'Failed to fetch' ? err.message : 'Couldn’t reach the library. Try again.');
+    }).then(function () { link.classList.remove('is-loading'); });
+  });
+
   // ---- Minimal, safe Markdown: escapes all HTML first, then adds a few tags.
   function escapeHtml(s) {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
   function inline(s) {
     return escapeHtml(s)
+      .replace(WS_LINK, '<a href="#" class="ws-link" data-ws="$2">$1</a>')
       .replace(/`([^`]+)`/g, '<code>$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')

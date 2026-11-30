@@ -3,6 +3,7 @@
 //
 //   POST /api/login  { code }              -> { token, name }   (tutor signs in)
 //   POST /api/chat   { messages } + Bearer -> streamed plain-text reply
+//   GET  /api/worksheets/<id>  + Bearer   -> a PDF from the worksheet library
 //
 // Secrets (set with `wrangler secret put`, never committed):
 //   ANTHROPIC_API_KEY  the Claude API key
@@ -15,11 +16,16 @@
 //   LOGIN_LIMITER  sign-in attempts per IP address per minute (stops code guessing)
 //   CHAT_LIMITER   questions per tutor per minute
 //   USAGE          KV store counting each tutor's questions per day
+//   FILE_LIMITER   worksheet downloads per tutor per minute
+// Worksheet library (optional): WORKSHEETS, an R2 bucket holding the PDFs and
+//   catalog.json (see scripts/worksheets.mjs and src/library.js). Without it the
+//   assistant simply writes every worksheet itself, as before.
 // Every message is also scrubbed of email addresses, phone numbers and SSNs
 // before it reaches Claude; see redact().
 
 import Anthropic from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT } from "./prompt.js";
+import { FIND_WORKSHEETS_TOOL, getWorksheetFile, loadCatalog, searchWorksheets } from "./library.js";
 
 const MODEL = "claude-sonnet-5-5";
 const SESSION_HOURS = 12;
@@ -27,13 +33,14 @@ const MAX_TURNS = 40; // messages kept per conversation
 const MAX_CHARS = 60_000; // total characters across a conversation
 const MAX_MESSAGE_CHARS = 15_000; // one pasted message (about 6 pages)
 const DEFAULT_DAILY_MESSAGES = 150;
+const MAX_TOOL_ROUNDS = 3; // library searches per question
 
 export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
     const allowed = (env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
     const cors = allowed.includes(origin)
-      ? { "Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": "X-Redacted", Vary: "Origin" }
+      ? { "Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": "X-Redacted, Content-Disposition", Vary: "Origin" }
       : {};
 
     if (request.method === "OPTIONS") {
@@ -41,7 +48,7 @@ export default {
         status: allowed.includes(origin) ? 204 : 403,
         headers: {
           ...cors,
-          "Access-Control-Allow-Methods": "POST, OPTIONS",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type, Authorization",
           "Access-Control-Max-Age": "86400",
         },
@@ -52,6 +59,9 @@ export default {
     try {
       if (request.method === "POST" && url.pathname === "/api/login") return await login(request, env, cors);
       if (request.method === "POST" && url.pathname === "/api/chat") return await chat(request, env, cors);
+      if (request.method === "GET" && url.pathname.startsWith("/api/worksheets/")) {
+        return await worksheet(request, env, cors, decodeURIComponent(url.pathname.slice("/api/worksheets/".length)));
+      }
       return json({ error: "Not found" }, 404, cors);
     } catch (err) {
       console.error(err);
@@ -139,44 +149,66 @@ async function chat(request, env, cors) {
 
   // ANTHROPIC_BASE_URL is only set by the tests, to point at a fake API.
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, baseURL: env.ANTHROPIC_BASE_URL || undefined });
-  const stream = client.beta.messages.stream({
-    model: MODEL,
-    max_tokens: 16000,
-    // "low" is Anthropic's suggested starting point for content generation on
-    // Sonnet 5.5: it thinks less before writing, which is most of the cost saving.
-    output_config: { effort: "low" },
-    // Prompt caching. The marker on the system prompt caches the instructions
-    // (shared by every tutor); this top-level marker also caches the chat so far,
-    // so each follow-up question only pays full price for the new message.
-    cache_control: { type: "ephemeral" },
-    // If Claude declines a request on safety grounds, the API retries it on a
-    // suitable fallback model inside the same call.
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    system: [
-      { type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
-      { type: "text", text: `The tutor you're helping is ${tutor}.` },
-    ],
-    messages,
-  });
+  // The worksheet library is offered as a tool when the bucket is connected.
+  const tools = env.WORKSHEETS ? [FIND_WORKSHEETS_TOOL] : undefined;
+  const ask = (convo, lastRound) =>
+    client.beta.messages.stream({
+      model: MODEL,
+      max_tokens: 16000,
+      // "low" is Anthropic's suggested starting point for content generation on
+      // Sonnet 5.5: it thinks less before writing, which is most of the cost saving.
+      output_config: { effort: "low" },
+      // Prompt caching. The marker on the system prompt caches the tools and
+      // instructions (shared by every tutor); this top-level marker also caches the
+      // chat so far, so each follow-up question only pays full price for the new message.
+      cache_control: { type: "ephemeral" },
+      // If Claude declines a request on safety grounds, the API retries it on a
+      // suitable fallback model inside the same call.
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      ...(tools && { tools, tool_choice: lastRound ? { type: "none" } : { type: "auto" } }),
+      system: [
+        { type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
+        { type: "text", text: `The tutor you're helping is ${tutor}.` },
+      ],
+      messages: convo,
+    });
 
   const encoder = new TextEncoder();
   const out = new ReadableStream({
     async start(controller) {
+      let convo = messages;
+      let wrote = ""; // what the tutor has seen so far, to space out text around searches
       try {
-        for await (const event of stream) {
-          if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-            controller.enqueue(encoder.encode(event.delta.text));
+        for (let round = 1; round <= MAX_TOOL_ROUNDS; round++) {
+          const stream = ask(convo, round === MAX_TOOL_ROUNDS);
+          let gap = wrote && !wrote.endsWith("\n\n") ? "\n\n" : "";
+          for await (const event of stream) {
+            if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+              controller.enqueue(encoder.encode(gap + event.delta.text));
+              wrote += gap + event.delta.text;
+              gap = "";
+            }
           }
-        }
-        const final = await stream.finalMessage();
-        // Token counts only (no content), visible in Cloudflare's Worker logs.
-        const u = final.usage;
-        console.log(JSON.stringify({ model: final.model, in: u.input_tokens, cache_read: u.cache_read_input_tokens, cache_write: u.cache_creation_input_tokens, out: u.output_tokens }));
-        if (final.stop_reason === "refusal") {
-          controller.enqueue(encoder.encode("\n\n_The assistant can't help with that request. Try rephrasing it._"));
-        } else if (final.stop_reason === "max_tokens") {
-          controller.enqueue(encoder.encode("\n\n_The reply was cut off because it got too long. Ask me to continue._"));
+          const final = await stream.finalMessage();
+          // Token counts only (no content), visible in Cloudflare's Worker logs.
+          const u = final.usage;
+          console.log(JSON.stringify({ model: final.model, round, in: u.input_tokens, cache_read: u.cache_read_input_tokens, cache_write: u.cache_creation_input_tokens, out: u.output_tokens }));
+          if (final.stop_reason === "tool_use") {
+            const results = [];
+            for (const block of final.content) {
+              if (block.type !== "tool_use") continue;
+              results.push({ type: "tool_result", tool_use_id: block.id, content: await runTool(env, block) });
+            }
+            convo = [...convo, { role: "assistant", content: final.content }, { role: "user", content: results }];
+            continue;
+          }
+          if (final.stop_reason === "refusal") {
+            controller.enqueue(encoder.encode("\n\n_The assistant can't help with that request. Try rephrasing it._"));
+          } else if (final.stop_reason === "max_tokens") {
+            controller.enqueue(encoder.encode("\n\n_The reply was cut off because it got too long. Ask me to continue._"));
+          }
+          break;
         }
       } catch (err) {
         console.error(err);
@@ -193,6 +225,39 @@ async function chat(request, env, cors) {
 
   return new Response(out, {
     headers: { ...cors, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Redacted": String(removed) },
+  });
+}
+
+async function runTool(env, block) {
+  if (block.name !== FIND_WORKSHEETS_TOOL.name) return "Unknown tool.";
+  try {
+    const catalog = await loadCatalog(env);
+    return searchWorksheets(catalog, block.input || {}).text;
+  } catch (err) {
+    console.error(err);
+    return "The worksheet library is unavailable right now. Write the worksheet yourself instead.";
+  }
+}
+
+// ---------- Worksheet library downloads ----------
+
+async function worksheet(request, env, cors, id) {
+  const session = await verify(request, env);
+  if (!session) return json({ error: "Please sign in again." }, 401, cors);
+  if (!env.WORKSHEETS || !/^[a-z0-9-]{1,120}$/.test(id)) return json({ error: "That worksheet isn't in the library." }, 404, cors);
+  if (!(await allowed(env.FILE_LIMITER, "file:" + session.tag))) {
+    return json({ error: "That's a lot of downloads in a minute. Wait a moment and try again." }, 429, cors);
+  }
+  const found = await getWorksheetFile(env, id);
+  if (!found) return json({ error: "That worksheet isn't in the library." }, 404, cors);
+  const name = found.w.title.replace(/[^\w\s-]+/g, "").trim().replace(/\s+/g, "-").slice(0, 80) || id;
+  return new Response(found.obj.body, {
+    headers: {
+      ...cors,
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="${name}.pdf"`,
+      "Cache-Control": "private, no-store",
+    },
   });
 }
 
