@@ -94,7 +94,7 @@ img{max-width:100%}
   border-bottom:1px solid var(--border-subtle);
 }
 .site-header .wrap{padding:12px 24px;display:flex;align-items:center;gap:28px}
-.brand{display:flex;align-items:center}
+.brand{display:flex;align-items:center;flex-shrink:0}
 .brand img{height:34px;width:auto;display:block}
 .nav-toggle{display:none;background:none;border:none;color:var(--sq-ink);font-size:1.5rem;cursor:pointer;padding:4px}
 #siteNav{margin-left:auto}
@@ -472,4 +472,14 @@ textarea.textbox:focus{border-color:var(--sq-teal-500);box-shadow:0 0 0 4px var(
 @media (max-width:640px){
   .split,.about-grid,.hero-home .wrap{grid-template-columns:1fr}
   .cta-dark{padding:32px}
+  /* Phones: logo + menu button on the first row, the two header buttons
+     share the second row, so nothing pushes the logo off screen. */
+  .site-header .wrap{padding:10px 16px;gap:10px 12px;flex-wrap:wrap}
+  .brand img{height:38px}
+  .nav-toggle{order:2;margin-left:auto}
+  .header-actions{order:3;width:100%}
+  .header-actions .btn{flex:1}
+}
+@media (max-width:480px){
+  .btn-lg{padding:14px 24px;font-size:17px}
 }
