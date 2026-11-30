@@ -370,6 +370,7 @@ textarea.textbox:focus{border-color:var(--sq-teal-500);box-shadow:0 0 0 4px var(
 .chat-history-head span{letter-spacing:0;text-transform:none;font-weight:700;color:var(--text-muted)}
 .chat-history-row{display:flex;align-items:center;gap:8px;border-radius:var(--radius-sm)}
 .chat-history-row.is-current{background:var(--sq-teal-50)}
+.chat-history-row.is-loading{opacity:.55;pointer-events:none}
 .chat-history-open{flex:1;min-width:0;display:flex;justify-content:space-between;gap:12px;background:none;border:none;padding:9px 10px;font:inherit;text-align:left;cursor:pointer;border-radius:var(--radius-sm)}
 .chat-history-open:hover{background:var(--sq-white)}
 .chat-history-title{font-size:14.5px;font-weight:700;color:var(--sq-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

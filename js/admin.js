@@ -95,7 +95,8 @@
       title.textContent = c.title;
       var info = document.createElement('span');
       info.className = 'admin-row-info';
-      info.textContent = c.tutor + ' · ' + c.questions + (c.questions === 1 ? ' question' : ' questions') + ' · ' + when(c.updated);
+      info.textContent = c.tutor + ' · ' + c.questions + (c.questions === 1 ? ' question' : ' questions') + ' · ' + when(c.updated) +
+        (c.hidden ? ' · deleted by tutor' : '');
       row.appendChild(title); row.appendChild(info);
       row.addEventListener('click', function () { openChat(c); });
       list.appendChild(row);
@@ -107,7 +108,8 @@
     listView.hidden = true;
     api('/api/admin/chats/' + encodeURIComponent(c.id)).then(function (record) {
       setStatus('');
-      meta.textContent = record.tutor + ' · last message ' + when(record.updated);
+      meta.textContent = record.tutor + ' · last message ' + when(record.updated) +
+        (record.hidden ? ' · deleted by the tutor ' + when(record.hiddenAt) : '');
       transcript.textContent = '';
       record.messages.forEach(function (m) {
         var el = document.createElement('div');
