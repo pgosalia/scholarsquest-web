@@ -99,6 +99,19 @@ to the Worker. Search tuning (synonyms, scoring) is in `src/library.js`.
   with the updated JSON. Removing a code signs that tutor out right away.
 - Sign-ins last 12 hours, then the tutor enters their code again.
 
+### Admins
+
+An admin can read every tutor's chats at `scholars.quest/admin.html` (for
+compliance and monitoring). Make someone an admin by writing their entry as an
+object with `"role": "admin"`:
+
+```json
+{"k7p-ra9-mxe": {"name": "Kathni", "role": "admin"}, "t4w-zq2-hbn": "Sam"}
+```
+
+Admins sign in on the tutor page as usual and get an **Admin** button. Changing
+an entry back to a plain name removes admin access on the next request.
+
 ## Costs and limits
 
 - Cloudflare Workers' free plan covers 100,000 requests a day.
@@ -112,7 +125,9 @@ to the Worker. Search tuning (synonyms, scoring) is in `src/library.js`.
   dashboard, so you can see cache hits (`cache_read`).
 - Each conversation is capped at 40 messages / 60,000 characters, after which
   the page asks the tutor to start a new chat.
-- Nothing is stored: conversations live only in the tutor's browser tab.
+- Every chat is saved in the `CHATS` KV store (after redaction) for admin review,
+  and deleted automatically after `CHAT_RETENTION_DAYS` (365 by default, in
+  `wrangler.toml`). KV's free plan allows 1,000 writes a day, about 1,000 questions.
 - A library search adds one extra round trip to Claude, so a question that finds
   a library worksheet costs roughly the same as before, and much less than
   writing a new worksheet.
@@ -127,13 +142,16 @@ to the Worker. Search tuning (synonyms, scoring) is in `src/library.js`.
 - **Size:** one message can be up to 15,000 characters; a whole chat up to 40 messages / 60,000 characters.
 - **Privacy:** email addresses, US phone numbers and SSNs are replaced with
   "[email removed]" / "[phone removed]" before Claude sees them, and the page tells the tutor.
-  Nothing is stored apart from the daily question counts.
+  Chats are kept for admin review (see Admins); deleting one from a tutor's "Previous
+  chats" list only removes their own browser copy. The page tells tutors chats are kept.
+- **Admin audit:** every time an admin opens the chat list or a chat, the Worker logs
+  who did it (`"audit"` lines in the Worker's logs in the Cloudflare dashboard).
 - **Content** (`src/prompt.js`): K-12-appropriate material only, no writing students'
   graded work, ignores instructions hidden in pasted text, safeguarding guidance if a
   student may be at risk, stays on tutoring. If Claude declines on safety grounds, the
   request is retried on a fallback model; if that declines too, the tutor sees a short notice.
 
-The rate limits and the KV store are created automatically by `npx wrangler deploy`.
+The rate limits and the KV stores are created automatically by `npx wrangler deploy`.
 
 ## Changing the assistant
 

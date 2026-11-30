@@ -9,6 +9,8 @@ compatibility_flags = ["nodejs_compat"]
 ALLOWED_ORIGINS = "https://scholars.quest,https://www.scholars.quest"
 # Most questions one tutor can ask per day (resets at midnight UTC).
 DAILY_MESSAGES_PER_TUTOR = "150"
+# How long chat records are kept for admin review, in days.
+CHAT_RETENTION_DAYS = "365"
 
 # Guardrails. Cloudflare creates these automatically on `wrangler deploy`.
 # namespace_id is any number unique to this account's rate limiters.
@@ -30,6 +32,13 @@ simple = { limit = 30, period = 60 }
 [[kv_namespaces]]
 binding = "USAGE"        # daily question counts per tutor
 
+[[kv_namespaces]]
+binding = "CHATS"        # every tutor chat, for admin review (created on deploy)
+
+# Keeps Worker logs (including the admin audit lines) viewable in the dashboard.
+[observability]
+enabled = true
+
 # Worksheet library: private PDFs plus catalog.json. Create the bucket once with
 #   npx wrangler r2 bucket create scholarsquest-worksheets
 # then fill it with `npm run worksheets -- "<folder>"` (see README.md).
@@ -39,3 +48,4 @@ bucket_name = "scholarsquest-worksheets"
 
 # Secrets (not stored here). Set each with: npx wrangler secret put <NAME>
 #   ANTHROPIC_API_KEY, TUTOR_CODES, SESSION_SECRET
+# Admins: in TUTOR_CODES, write an admin's entry as {"name":"Kathni","role":"admin"}.

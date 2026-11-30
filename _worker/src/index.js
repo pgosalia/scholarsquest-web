@@ -1,22 +1,28 @@
 // Scholar's Quest tutor assistant: a small Cloudflare Worker that sits between
 // the static site (tutor.html) and the Claude API.
 //
-//   POST /api/login  { code }              -> { token, name }   (tutor signs in)
-//   POST /api/chat   { messages } + Bearer -> streamed plain-text reply
+//   POST /api/login  { code }              -> { token, name, admin }
+//   POST /api/chat   { messages, chatId } + Bearer -> streamed plain-text reply
 //   GET  /api/worksheets/<id>  + Bearer   -> a PDF from the worksheet library
+//   GET  /api/admin/chats      + Bearer   -> every saved chat (admins only)
+//   GET  /api/admin/chats/<id> + Bearer   -> one saved chat in full (admins only)
 //
 // Secrets (set with `wrangler secret put`, never committed):
 //   ANTHROPIC_API_KEY  the Claude API key
-//   TUTOR_CODES        JSON map of access code -> tutor name, e.g. {"k7p-ra9-mxe":"Kathni"}
+//   TUTOR_CODES        JSON map of access code -> tutor name, e.g. {"k7p-ra9-mxe":"Kathni"}.
+//                      An admin's entry is {"name":"Kathni","role":"admin"} instead.
 //   SESSION_SECRET     long random string used to sign sign-in tokens
 // Plain vars (wrangler.toml): ALLOWED_ORIGINS, comma-separated site origins;
-//   DAILY_MESSAGES_PER_TUTOR, the most questions one tutor can ask per day.
+//   DAILY_MESSAGES_PER_TUTOR, the most questions one tutor can ask per day;
+//   CHAT_RETENTION_DAYS, how long saved chats are kept.
 //
 // Guardrails (bindings in wrangler.toml; each is skipped if its binding is missing):
 //   LOGIN_LIMITER  sign-in attempts per IP address per minute (stops code guessing)
 //   CHAT_LIMITER   questions per tutor per minute
 //   USAGE          KV store counting each tutor's questions per day
 //   FILE_LIMITER   worksheet downloads per tutor per minute
+// Chat records: CHATS, a KV store holding every conversation (after redaction) so
+//   admins can review them for compliance. Each admin view is logged.
 // Worksheet library (optional): WORKSHEETS, an R2 bucket holding the PDFs and
 //   catalog.json (see scripts/worksheets.mjs and src/library.js). Without it the
 //   assistant simply writes every worksheet itself, as before.
@@ -34,9 +40,10 @@ const MAX_CHARS = 60_000; // total characters across a conversation
 const MAX_MESSAGE_CHARS = 15_000; // one pasted message (about 6 pages)
 const DEFAULT_DAILY_MESSAGES = 150;
 const MAX_TOOL_ROUNDS = 3; // library searches per question
+const DEFAULT_RETENTION_DAYS = 365;
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
     const allowed = (env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
     const cors = allowed.includes(origin)
@@ -58,7 +65,11 @@ export default {
     const url = new URL(request.url);
     try {
       if (request.method === "POST" && url.pathname === "/api/login") return await login(request, env, cors);
-      if (request.method === "POST" && url.pathname === "/api/chat") return await chat(request, env, cors);
+      if (request.method === "POST" && url.pathname === "/api/chat") return await chat(request, env, cors, ctx);
+      if (request.method === "GET" && url.pathname === "/api/admin/chats") return await adminList(request, env, cors);
+      if (request.method === "GET" && url.pathname.startsWith("/api/admin/chats/")) {
+        return await adminChat(request, env, cors, decodeURIComponent(url.pathname.slice("/api/admin/chats/".length)));
+      }
       if (request.method === "GET" && url.pathname.startsWith("/api/worksheets/")) {
         return await worksheet(request, env, cors, decodeURIComponent(url.pathname.slice("/api/worksheets/".length)));
       }
@@ -81,18 +92,19 @@ async function login(request, env, cors) {
   const code = typeof body?.code === "string" ? body.code.trim().toLowerCase() : "";
   const codes = tutorCodes(env);
   // Compare against every code so timing doesn't reveal near-misses.
-  let name = null;
+  let who = null;
   for (const [known, tutor] of Object.entries(codes)) {
-    if (await sameString(known, code)) name = tutor;
+    if (await sameString(known, code)) who = tutor;
   }
-  if (!code || !name) return json({ error: "That access code didn't work." }, 401, cors);
+  if (!code || !who) return json({ error: "That access code didn't work." }, 401, cors);
 
-  const payload = { n: name, c: await codeTag(code), exp: Date.now() + SESSION_HOURS * 3600_000 };
-  return json({ token: await sign(payload, env.SESSION_SECRET), name }, 200, cors);
+  const payload = { n: who.name, c: await codeTag(code), exp: Date.now() + SESSION_HOURS * 3600_000 };
+  return json({ token: await sign(payload, env.SESSION_SECRET), name: who.name, admin: who.admin }, 200, cors);
 }
 
-// Returns { name, tag } for the signed-in tutor, or null. A token stops working when it
-// expires or when its code is removed from TUTOR_CODES (revoking that tutor).
+// Returns { name, tag, admin } for the signed-in tutor, or null. A token stops working when
+// it expires or when its code is removed from TUTOR_CODES (revoking that tutor). Admin
+// rights are read from TUTOR_CODES on every request, so removing the role takes effect at once.
 async function verify(request, env) {
   const auth = request.headers.get("Authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
@@ -107,21 +119,23 @@ async function verify(request, env) {
     return null;
   }
   if (!payload || payload.exp < Date.now()) return null;
-  for (const known of Object.keys(tutorCodes(env))) {
-    if ((await codeTag(known)) === payload.c) return { name: payload.n, tag: payload.c };
+  for (const [known, who] of Object.entries(tutorCodes(env))) {
+    if ((await codeTag(known)) === payload.c) return { name: payload.n, tag: payload.c, admin: who.admin };
   }
   return null;
 }
 
 // ---------- Chat ----------
 
-async function chat(request, env, cors) {
+async function chat(request, env, cors, ctx) {
   const session = await verify(request, env);
   if (!session) return json({ error: "Please sign in again." }, 401, cors);
   const tutor = session.name;
 
   const body = await readJson(request);
   const raw = cleanMessages(body?.messages);
+  // The page sends an id per chat so each follow-up updates the same record.
+  const chatId = typeof body?.chatId === "string" && /^[a-z0-9]{4,40}$/.test(body.chatId) ? body.chatId : newId();
   if (!raw) return json({ error: "That conversation couldn't be read. Start a new chat." }, 400, cors);
   if (raw[raw.length - 1].content.length > MAX_MESSAGE_CHARS) {
     return json({ error: "That message is too long. Try pasting a shorter section." }, 413, cors);
@@ -179,14 +193,17 @@ async function chat(request, env, cors) {
     async start(controller) {
       let convo = messages;
       let wrote = ""; // what the tutor has seen so far, to space out text around searches
+      const say = (text) => {
+        controller.enqueue(encoder.encode(text));
+        wrote += text;
+      };
       try {
         for (let round = 1; round <= MAX_TOOL_ROUNDS; round++) {
           const stream = ask(convo, round === MAX_TOOL_ROUNDS);
           let gap = wrote && !wrote.endsWith("\n\n") ? "\n\n" : "";
           for await (const event of stream) {
             if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-              controller.enqueue(encoder.encode(gap + event.delta.text));
-              wrote += gap + event.delta.text;
+              say(gap + event.delta.text);
               gap = "";
             }
           }
@@ -204,9 +221,9 @@ async function chat(request, env, cors) {
             continue;
           }
           if (final.stop_reason === "refusal") {
-            controller.enqueue(encoder.encode("\n\n_The assistant can't help with that request. Try rephrasing it._"));
+            say("\n\n_The assistant can't help with that request. Try rephrasing it._");
           } else if (final.stop_reason === "max_tokens") {
-            controller.enqueue(encoder.encode("\n\n_The reply was cut off because it got too long. Ask me to continue._"));
+            say("\n\n_The reply was cut off because it got too long. Ask me to continue._");
           }
           break;
         }
@@ -216,9 +233,13 @@ async function chat(request, env, cors) {
           err instanceof Anthropic.RateLimitError
             ? "The assistant is busy right now. Wait a minute and try again."
             : "The assistant hit an error. Please try again.";
-        controller.enqueue(encoder.encode(`\n\n_${msg}_`));
+        say(`\n\n_${msg}_`);
       } finally {
         controller.close();
+        // Keep a record of the exchange as the tutor saw it (contact details already removed).
+        const saving = saveChat(env, session, chatId, [...messages, { role: "assistant", content: wrote }]);
+        if (ctx?.waitUntil) ctx.waitUntil(saving);
+        else await saving;
       }
     },
   });
@@ -237,6 +258,64 @@ async function runTool(env, block) {
     console.error(err);
     return "The worksheet library is unavailable right now. Write the worksheet yourself instead.";
   }
+}
+
+// ---------- Chat records and the admin view ----------
+
+// One KV entry per chat, keyed by the tutor's code tag so tutors can't overwrite each
+// other's chats. The list view reads only the metadata.
+async function saveChat(env, session, chatId, messages) {
+  if (!env.CHATS) return;
+  try {
+    const days = Number(env.CHAT_RETENTION_DAYS) || DEFAULT_RETENTION_DAYS;
+    const firstQuestion = messages[0].content.replace(/\s+/g, " ").trim();
+    const meta = {
+      tutor: session.name,
+      title: firstQuestion.length > 90 ? firstQuestion.slice(0, 89) + "…" : firstQuestion,
+      updated: Date.now(),
+      questions: Math.ceil(messages.length / 2),
+    };
+    const record = { id: `${session.tag}:${chatId}`, ...meta, messages };
+    await env.CHATS.put(`chat:${session.tag}:${chatId}`, JSON.stringify(record), {
+      metadata: meta,
+      expirationTtl: days * 86400,
+    });
+  } catch (err) {
+    console.error("Couldn't save chat", err);
+  }
+}
+
+async function requireAdmin(request, env, cors) {
+  const session = await verify(request, env);
+  if (!session) return { error: json({ error: "Please sign in again." }, 401, cors) };
+  if (!session.admin) return { error: json({ error: "Your access code doesn't include admin access." }, 403, cors) };
+  if (!env.CHATS) return { error: json({ error: "Chat records aren't switched on yet." }, 503, cors) };
+  return { session };
+}
+
+async function adminList(request, env, cors) {
+  const { session, error } = await requireAdmin(request, env, cors);
+  if (error) return error;
+  const chats = [];
+  let cursor;
+  do {
+    const page = await env.CHATS.list({ prefix: "chat:", cursor });
+    for (const k of page.keys) if (k.metadata) chats.push({ id: k.name.slice(5), ...k.metadata });
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor && chats.length < 10000);
+  chats.sort((a, b) => b.updated - a.updated);
+  console.log(JSON.stringify({ audit: "admin_list", admin: session.name, count: chats.length }));
+  return json({ chats }, 200, cors);
+}
+
+async function adminChat(request, env, cors, id) {
+  const { session, error } = await requireAdmin(request, env, cors);
+  if (error) return error;
+  if (!/^[\w-]{16}:[a-z0-9]{4,40}$/.test(id)) return json({ error: "That chat wasn't found." }, 404, cors);
+  const record = await env.CHATS.get("chat:" + id, "json");
+  if (!record) return json({ error: "That chat wasn't found." }, 404, cors);
+  console.log(JSON.stringify({ audit: "admin_view", admin: session.name, tutor: record.tutor, chat: id }));
+  return json(record, 200, cors);
 }
 
 // ---------- Worksheet library downloads ----------
@@ -313,10 +392,16 @@ function cleanMessages(raw) {
 
 // ---------- Helpers ----------
 
+// code -> { name, admin }. A value is either the tutor's name or { name, role: "admin" }.
 function tutorCodes(env) {
   try {
     const parsed = JSON.parse(env.TUTOR_CODES || "{}");
-    return Object.fromEntries(Object.entries(parsed).map(([k, v]) => [k.trim().toLowerCase(), String(v)]));
+    return Object.fromEntries(
+      Object.entries(parsed).map(([k, v]) => [
+        k.trim().toLowerCase(),
+        v && typeof v === "object" ? { name: String(v.name || "Tutor"), admin: v.role === "admin" } : { name: String(v), admin: false },
+      ]),
+    );
   } catch {
     console.error("TUTOR_CODES is not valid JSON");
     return {};
@@ -352,6 +437,10 @@ async function hmac(data, secret) {
 async function sign(payload, secret) {
   const data = b64url(new TextEncoder().encode(JSON.stringify(payload)));
   return `${data}.${await hmac(data, secret)}`;
+}
+
+function newId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
 async function codeTag(code) {

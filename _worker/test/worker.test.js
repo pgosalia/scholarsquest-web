@@ -267,3 +267,84 @@ test("caps worksheet downloads per minute", async () => {
     assert.equal((await get("/api/worksheets/g5-adding-fractions-sheet1", auth)).status, 429);
   });
 });
+
+// ---------- Chat records and admins ----------
+
+const fakeChatKV = () => {
+  const m = new Map();
+  return {
+    m,
+    async get(k, type) { const v = m.get(k)?.value ?? null; return v && type === "json" ? JSON.parse(v) : v; },
+    async put(k, value, opts = {}) { m.set(k, { value, metadata: opts.metadata, ttl: opts.expirationTtl }); },
+    async list({ prefix }) {
+      return { keys: [...m].filter(([k]) => k.startsWith(prefix)).map(([name, v]) => ({ name, metadata: v.metadata })), list_complete: true };
+    },
+  };
+};
+const tick = () => new Promise((r) => setTimeout(r, 20));
+const adminCodes = JSON.stringify({ "k7p-ra9-mxe": "Kathni", "adm-123-xyz": { name: "Parsh", role: "admin" } });
+
+test("sign-in says whether the code is an admin's", async () => {
+  await withEnv({ TUTOR_CODES: adminCodes }, async () => {
+    assert.deepEqual(
+      Object.keys(await (await post("/api/login", { code: "adm-123-xyz" })).json()).sort(),
+      ["admin", "name", "token"],
+    );
+    assert.equal((await (await post("/api/login", { code: "adm-123-xyz" })).json()).admin, true);
+    assert.equal((await (await post("/api/login", { code: "k7p-ra9-mxe" })).json()).admin, false);
+  });
+});
+
+test("saves each chat, redacted, and follow-ups update the same record", async () => {
+  const CHATS = fakeChatKV();
+  await withEnv({ CHATS, TUTOR_CODES: adminCodes }, async () => {
+    const { token } = await (await post("/api/login", { code: "k7p-ra9-mxe" })).json();
+    const auth = { Authorization: `Bearer ${token}` };
+    const first = [{ role: "user", content: "Email mom@example.com about 2+2" }];
+    await (await post("/api/chat", { chatId: "abc123", messages: first }, auth)).text();
+    await tick();
+    const convo = [...first, { role: "assistant", content: "2 + 2 = 4" }, { role: "user", content: "And 3+3?" }];
+    await (await post("/api/chat", { chatId: "abc123", messages: convo }, auth)).text();
+    await tick();
+    assert.equal(CHATS.m.size, 1);
+    const [[key, entry]] = [...CHATS.m];
+    assert.match(key, /^chat:[\w-]{16}:abc123$/);
+    assert.equal(entry.ttl, 365 * 86400);
+    assert.equal(entry.metadata.tutor, "Kathni");
+    assert.equal(entry.metadata.questions, 2);
+    const record = JSON.parse(entry.value);
+    assert.equal(record.messages.length, 4);
+    assert.match(record.messages[0].content, /\[email removed\]/);
+    assert.equal(record.messages[3].content, "2 + 2 = 4");
+  });
+});
+
+test("only admins can list and read chats", async () => {
+  const CHATS = fakeChatKV();
+  await withEnv({ CHATS, TUTOR_CODES: adminCodes }, async () => {
+    const tutor = { Authorization: `Bearer ${(await (await post("/api/login", { code: "k7p-ra9-mxe" })).json()).token}` };
+    const admin = { Authorization: `Bearer ${(await (await post("/api/login", { code: "adm-123-xyz" })).json()).token}` };
+    await (await post("/api/chat", { chatId: "zz99", messages: [{ role: "user", content: "Fractions please" }] }, tutor)).text();
+    await tick();
+
+    assert.equal((await get("/api/admin/chats")).status, 401);
+    assert.equal((await get("/api/admin/chats", tutor)).status, 403);
+
+    const list = await get("/api/admin/chats", admin);
+    assert.equal(list.status, 200);
+    const { chats } = await list.json();
+    assert.equal(chats.length, 1);
+    assert.equal(chats[0].tutor, "Kathni");
+    assert.equal(chats[0].title, "Fractions please");
+
+    const one = await get("/api/admin/chats/" + encodeURIComponent(chats[0].id), admin);
+    assert.equal(one.status, 200);
+    assert.equal((await one.json()).messages[1].content, "2 + 2 = 4");
+    assert.equal((await get("/api/admin/chats/nope", admin)).status, 404);
+    assert.equal((await get("/api/admin/chats/" + encodeURIComponent(chats[0].id), tutor)).status, 403);
+
+    // Taking the role away works on the next request, without signing out.
+    env.TUTOR_CODES = JSON.stringify({ "k7p-ra9-mxe": "Kathni", "adm-123-xyz": "Parsh" });
+    assert.equal((await get("/api/admin/chats", admin)).status, 403);
+  });
+});
