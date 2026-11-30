@@ -3,6 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import worker from "../src/index.js";
+import { resetCatalogCache } from "../src/library.js";
 
 let server, lastBody;
 const env = {
@@ -14,20 +15,51 @@ const env = {
 
 const sse = (type, data) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 
+const bodies = []; // every request the fake API received, newest last
+
+// Text reply by default. When the library tool is offered and the tutor's last
+// message mentions a worksheet, it first asks to search, like Claude would.
+function fakeReply(body) {
+  const last = body.messages[body.messages.length - 1];
+  const wantsSearch = body.tools && typeof last.content === "string" && /worksheet/i.test(last.content);
+  if (wantsSearch) {
+    return {
+      blocks: [
+        { type: "text", text: "Checking the library." },
+        { type: "tool_use", id: "toolu_1", name: "find_worksheets", input: { query: "adding fractions", grade: "5", subject: "Math" } },
+      ],
+      stop: "tool_use",
+    };
+  }
+  if (Array.isArray(last.content)) {
+    const found = last.content[0].content.match(/id: (\S+)/);
+    return { blocks: [{ type: "text", text: found ? `Try [Adding Fractions](worksheet:${found[1]}).` : "Nothing fits." }], stop: "end_turn" };
+  }
+  return { blocks: [{ type: "text", text: "2 + 2 = 4", chunks: ["2 + 2 ", "= 4"] }], stop: "end_turn" };
+}
+
 before(async () => {
   server = http.createServer((req, res) => {
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
       lastBody = { headers: req.headers, json: JSON.parse(raw) };
+      bodies.push(lastBody);
+      const { blocks, stop } = fakeReply(lastBody.json);
       res.writeHead(200, { "content-type": "text/event-stream" });
       const msg = { id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-5", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 0 } };
       res.write(sse("message_start", { message: msg }));
-      res.write(sse("content_block_start", { index: 0, content_block: { type: "text", text: "" } }));
-      res.write(sse("content_block_delta", { index: 0, delta: { type: "text_delta", text: "2 + 2 " } }));
-      res.write(sse("content_block_delta", { index: 0, delta: { type: "text_delta", text: "= 4" } }));
-      res.write(sse("content_block_stop", { index: 0 }));
-      res.write(sse("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 4 } }));
+      blocks.forEach((b, index) => {
+        if (b.type === "text") {
+          res.write(sse("content_block_start", { index, content_block: { type: "text", text: "" } }));
+          for (const text of b.chunks || [b.text]) res.write(sse("content_block_delta", { index, delta: { type: "text_delta", text } }));
+        } else {
+          res.write(sse("content_block_start", { index, content_block: { type: "tool_use", id: b.id, name: b.name, input: {} } }));
+          res.write(sse("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: JSON.stringify(b.input) } }));
+        }
+        res.write(sse("content_block_stop", { index }));
+      });
+      res.write(sse("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 4 } }));
       res.end(sse("message_stop", {}));
     });
   });
@@ -160,4 +192,78 @@ test("rejects one oversized message", async () => {
 test("blocks preflight from other sites", async () => {
   const res = await worker.fetch(new Request("https://w.example/api/chat", { method: "OPTIONS", headers: { Origin: "https://evil.example" } }), env);
   assert.equal(res.status, 403);
+});
+
+// ---------- Worksheet library ----------
+
+const catalog = {
+  worksheets: [
+    { id: "g5-adding-fractions-sheet1", grade: "5", subject: "Math", unit: "Fractions", topic: "Adding Fractions", title: "Adding Fractions", sheet: "Sheet 1 of 5 · Like Denominators", summary: "Add fractions with like denominators.", pages: 3, key: "grade-5/g5-adding-fractions-sheet1.pdf", source: "5th Grade/Maths/Fractions/Adding Fractions/AddingFractions_Sheet1.pdf" },
+    { id: "g5-nouns-sheet1", grade: "5", subject: "English", unit: "Grammar", topic: "Nouns", title: "Intro to Nouns", sheet: "Sheet 1", summary: "Find the nouns.", pages: 2, key: "grade-5/g5-nouns-sheet1.pdf", source: "5th Grade/English/Grammar/Nouns/IntroToNouns_Sheet1.pdf" },
+  ],
+};
+const fakeR2 = () => {
+  const files = { "catalog.json": JSON.stringify(catalog), "grade-5/g5-adding-fractions-sheet1.pdf": "%PDF-1.7 fake" };
+  return {
+    async get(key) {
+      if (!(key in files)) return null;
+      const text = files[key];
+      return { body: new Blob([text]).stream(), json: async () => JSON.parse(text) };
+    },
+  };
+};
+const get = (path, headers = {}) =>
+  worker.fetch(new Request("https://w.example" + path, { headers: { Origin: "https://scholars.quest", ...headers } }), env);
+
+test("without the library bucket, no tool is offered", async () => {
+  const { token } = await (await post("/api/login", { code: "k7p-ra9-mxe" })).json();
+  const res = await post("/api/chat", { messages: [{ role: "user", content: "A worksheet on adding fractions" }] }, { Authorization: `Bearer ${token}` });
+  await res.text();
+  assert.equal(lastBody.json.tools, undefined);
+});
+
+test("chat searches the library and links the worksheet it found", async () => {
+  resetCatalogCache();
+  await withEnv({ WORKSHEETS: fakeR2() }, async () => {
+    const { token } = await (await post("/api/login", { code: "k7p-ra9-mxe" })).json();
+    const before = bodies.length;
+    const res = await post("/api/chat", { messages: [{ role: "user", content: "A 5th grade worksheet on adding fractions" }] }, { Authorization: `Bearer ${token}` });
+    const text = await res.text();
+    assert.equal(text, "Checking the library.\n\nTry [Adding Fractions](worksheet:g5-adding-fractions-sheet1).");
+    const [first, second] = bodies.slice(before);
+    assert.equal(first.json.tools[0].name, "find_worksheets");
+    assert.deepEqual(first.json.tool_choice, { type: "auto" });
+    const result = second.json.messages.at(-1).content[0];
+    assert.equal(result.type, "tool_result");
+    assert.match(result.content, /id: g5-adding-fractions-sheet1/);
+    assert.doesNotMatch(result.content, /nouns/i);
+  });
+});
+
+test("worksheet downloads need a signed-in tutor", async () => {
+  resetCatalogCache();
+  await withEnv({ WORKSHEETS: fakeR2() }, async () => {
+    assert.equal((await get("/api/worksheets/g5-adding-fractions-sheet1")).status, 401);
+    const { token } = await (await post("/api/login", { code: "k7p-ra9-mxe" })).json();
+    const auth = { Authorization: `Bearer ${token}` };
+    const res = await get("/api/worksheets/g5-adding-fractions-sheet1", auth);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("Content-Type"), "application/pdf");
+    assert.match(res.headers.get("Content-Disposition"), /Adding-Fractions\.pdf/);
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "https://scholars.quest");
+    assert.equal(await res.text(), "%PDF-1.7 fake");
+    assert.equal((await get("/api/worksheets/g5-nouns-sheet1", auth)).status, 404); // in the catalog, file missing
+    assert.equal((await get("/api/worksheets/not-a-sheet", auth)).status, 404);
+    assert.equal((await get("/api/worksheets/..%2Fcatalog.json", auth)).status, 404);
+  });
+});
+
+test("caps worksheet downloads per minute", async () => {
+  resetCatalogCache();
+  await withEnv({ WORKSHEETS: fakeR2(), FILE_LIMITER: fakeLimiter(1) }, async () => {
+    const { token } = await (await post("/api/login", { code: "k7p-ra9-mxe" })).json();
+    const auth = { Authorization: `Bearer ${token}` };
+    assert.equal((await get("/api/worksheets/g5-adding-fractions-sheet1", auth)).status, 200);
+    assert.equal((await get("/api/worksheets/g5-adding-fractions-sheet1", auth)).status, 429);
+  });
 });

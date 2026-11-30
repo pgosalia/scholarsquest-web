@@ -39,6 +39,52 @@ Put that address in `tutor.html`:
 
 Commit and push, and the tutor login page goes live.
 
+## Worksheet library
+
+Scholar's Quest's own PDF worksheets live in a private Cloudflare R2 bucket.
+When a tutor asks for a worksheet, the assistant searches the library first and
+links the best one to three sheets; clicking a link opens the PDF (only for
+signed-in tutors). If nothing fits, it writes a worksheet as before.
+
+### One-time setup
+
+R2 needs a payment method on the Cloudflare account, even though this fits in
+the free tier (10 GB of storage; every grade together is likely 3-4 GB).
+Then, in `_worker/`:
+
+```sh
+npm install
+npx wrangler r2 bucket create scholarsquest-worksheets
+```
+
+### Adding worksheets (first time, and for every new grade)
+
+Put each grade in its own folder named like `Kindergarten`, `1st Grade` …
+`12th Grade`, with `Math` (or `Maths`) and `English` folders inside, then units
+and topics as sub-folders. Extra nesting such as `5th Grade/5th Grade/...` is fine.
+Then run, from `_worker/`:
+
+```sh
+npm run worksheets -- "C:\Users\Parsh\Desktop\Websites - Design\Scholars Quest\Worksheets"
+```
+
+It reads every PDF (title, page count and the directions on page 1), writes
+`worksheets/catalog.json`, uploads new or changed PDFs and then the catalog.
+The first run takes about 10-15 minutes; later runs skip files already uploaded.
+New worksheets show up in the assistant within 5 minutes, without a redeploy.
+Point it at the whole `Worksheets` folder or at one grade; either way, each
+file keeps its id, so links in old chats keep working.
+
+- Grade comes from the sheet itself ("Grade 5 - Fractions") when it says one,
+  otherwise from the folder. The script prints a note whenever the two differ.
+- Run with `--catalog-only` to check the catalog without uploading anything.
+- Removing a PDF from the folder and re-running drops it from the catalog (the
+  file stays in the bucket but can no longer be opened).
+- Commit `worksheets/catalog.json` if you want a record of what's in the library.
+
+The first deploy after creating the bucket (`npx wrangler deploy`) connects it
+to the Worker. Search tuning (synonyms, scoring) is in `src/library.js`.
+
 ## Tutor access codes
 
 `TUTOR_CODES` is a JSON object of code to tutor name:
@@ -67,10 +113,14 @@ Commit and push, and the tutor login page goes live.
 - Each conversation is capped at 40 messages / 60,000 characters, after which
   the page asks the tutor to start a new chat.
 - Nothing is stored: conversations live only in the tutor's browser tab.
+- A library search adds one extra round trip to Claude, so a question that finds
+  a library worksheet costs roughly the same as before, and much less than
+  writing a new worksheet.
 
 ## Guardrails
 
 - **Sign-in:** at most 10 attempts per minute from one IP address, so codes can't be guessed.
+- **Worksheet files:** only signed-in tutors can open them, at most 30 a minute each.
 - **Cost:** each tutor can ask at most 12 questions a minute and 150 a day
   (`DAILY_MESSAGES_PER_TUTOR` in `wrangler.toml`; resets at midnight UTC). Keep a
   monthly spend limit in the Claude Console as the final backstop.

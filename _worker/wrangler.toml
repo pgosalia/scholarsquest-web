@@ -22,8 +22,20 @@ name = "CHAT_LIMITER"    # questions per tutor
 namespace_id = "41002"
 simple = { limit = 12, period = 60 }
 
+[[ratelimits]]
+name = "FILE_LIMITER"    # worksheet downloads per tutor
+namespace_id = "41003"
+simple = { limit = 30, period = 60 }
+
 [[kv_namespaces]]
 binding = "USAGE"        # daily question counts per tutor
+
+# Worksheet library: private PDFs plus catalog.json. Create the bucket once with
+#   npx wrangler r2 bucket create scholarsquest-worksheets
+# then fill it with `npm run worksheets -- "<folder>"` (see README.md).
+[[r2_buckets]]
+binding = "WORKSHEETS"
+bucket_name = "scholarsquest-worksheets"
 
 # Secrets (not stored here). Set each with: npx wrangler secret put <NAME>
 #   ANTHROPIC_API_KEY, TUTOR_CODES, SESSION_SECRET
