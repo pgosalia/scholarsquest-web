@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tutor Chats | Scholar's Quest</title>
+<meta name="description" content="Admin review of tutor assistant chats.">
+<meta name="robots" content="noindex">
+<!-- build:head -->
+<link rel="icon" href="favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png?v=9">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=9">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600..900&family=Nunito:wght@400..900&family=IBM+Plex+Mono:wght@600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css?v=9">
+<!-- /build:head -->
+</head>
+<body>
+<!-- build:header -->
+<header class="site-header">
+  <div class="wrap">
+    <a href="index.html" class="brand"><img src="assets/logo-primary.png?v=9" width="213" height="102" alt="Scholar's Quest"></a>
+    <button class="nav-toggle" id="navToggle" aria-label="Toggle navigation">&#9776;</button>
+    <nav id="siteNav">
+      <ul>
+      <li><a href="index.html">Home</a></li>
+      <li><a href="math.html">Math</a></li>
+      <li><a href="english.html">English</a></li>
+      <li><a href="about.html">About</a></li>
+      <li><a href="contact.html">Contact</a></li>
+      </ul>
+    </nav>
+    <div class="header-actions">
+      <a href="login.html" class="btn btn-sm btn-outline">Parent login</a>
+      <a href="demo.html" class="btn btn-sm btn-primary">Book a free demo</a>
+    </div>
+  </div>
+</header>
+<!-- /build:header -->
+
+<main id="adminApp" data-api="https://scholarsquest-tutor-assistant.parshgosalia.workers.dev">
+<section class="section" style="padding:56px 24px 88px">
+  <div class="chat-shell admin-shell">
+    <div class="chat-top">
+      <div>
+        <div class="eyebrow eyebrow-teal" style="margin:0">Admin</div>
+        <div class="chat-hello">Tutor chats</div>
+      </div>
+      <div class="chat-top-actions">
+        <button type="button" class="btn btn-sm btn-outline" id="adminRefresh" hidden>Refresh</button>
+        <a href="tutor.html" class="btn btn-sm btn-ghost">Back to assistant</a>
+      </div>
+    </div>
+
+    <p class="admin-status" id="adminStatus" role="status">Loading chats&hellip;</p>
+
+    <!-- Every saved chat, newest first -->
+    <div id="adminListView" hidden>
+      <div class="admin-tools">
+        <label class="admin-field"><span>Tutor</span>
+          <select id="adminTutor"><option value="">All tutors</option></select>
+        </label>
+        <label class="admin-field admin-field-grow"><span>Search</span>
+          <input type="search" id="adminSearch" placeholder="Words in the first question">
+        </label>
+      </div>
+      <p class="admin-count" id="adminCount"></p>
+      <div class="admin-list" id="adminList"></div>
+    </div>
+
+    <!-- One chat, exactly as the tutor saw it -->
+    <div id="adminChatView" hidden>
+      <div class="admin-chat-head">
+        <button type="button" class="btn btn-sm btn-outline" id="adminBack">&larr; All chats</button>
+        <div class="admin-chat-meta" id="adminChatMeta"></div>
+      </div>
+      <div class="chat-log admin-transcript" id="adminTranscript"></div>
+    </div>
+
+    <p class="form-note chat-fine">Chats are kept for 1 year with emails and phone numbers already removed. Each time you open this page or a chat, it is logged.</p>
+  </div>
+</section>
+</main>
+
+<!-- build:footer -->
+<footer class="site-footer">
+  <div class="footer-grid">
+    <div class="footer-brand">
+      <img src="assets/logo-white.png?v=9" width="219" height="102" alt="Scholar's Quest">
+      <p>One-on-one online tutoring in Math and English for students in Kindergarten through Grade 12, including SAT, ACT and AP preparation.</p>
+    </div>
+    <div>
+      <div class="footer-heading">Programs</div>
+      <div class="footer-links">
+        <a href="math.html">Math tutoring</a>
+        <a href="english.html">English tutoring</a>
+        <a href="demo.html">Book a free demo</a>
+      </div>
+    </div>
+    <div>
+      <div class="footer-heading">Company</div>
+      <div class="footer-links">
+        <a href="about.html">About</a>
+        <a href="contact.html">Contact</a>
+        <a href="login.html">Parent login</a>
+        <a href="tutor.html">Tutor login</a>
+        <a href="privacy-policy.html">Privacy policy</a>
+      </div>
+    </div>
+    <div>
+      <div class="footer-heading">Get in touch</div>
+      <div class="footer-links">
+        <a href="mailto:info@scholars.quest">info@scholars.quest</a>
+        <a href="tel:+16095178112">(609) 517-8112</a>
+      </div>
+    </div>
+  </div>
+  <div class="footer-copy">&copy; <span id="year"></span> Scholar&rsquo;s Quest. All rights reserved.</div>
+</footer>
+<!-- /build:footer -->
+<script src="js/admin.js?v=1" defer></script>
+<!-- build:scripts -->
+<script src="js/main.js?v=9" defer></script>
+<!-- /build:scripts -->
+</body>
+</html>

@@ -408,8 +408,28 @@ textarea.textbox:focus{border-color:var(--sq-teal-500);box-shadow:0 0 0 4px var(
 .chat-input textarea:focus{border-color:var(--sq-teal-500);box-shadow:0 0 0 4px var(--sq-teal-100)}
 .chat-input .btn[disabled]{opacity:.55;cursor:not-allowed}
 .chat-fine{padding:0 24px 18px}
+.admin-shell{min-height:60vh}
+.admin-status{margin:0;padding:20px 24px;font-size:15px;font-weight:700;color:var(--text-muted)}
+.admin-status a{color:var(--text-link)}
+.admin-tools{display:flex;gap:12px;flex-wrap:wrap;padding:18px 24px 6px}
+.admin-field{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:var(--sq-teal-700)}
+.admin-field-grow{flex:1;min-width:200px}
+.admin-field select,.admin-field input{font:inherit;font-size:15px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--sq-ink);background:var(--sq-white);border:1.5px solid var(--border-subtle);border-radius:var(--radius-sm);padding:9px 12px;min-width:0}
+.admin-count{margin:8px 24px 6px;font-size:13px;font-weight:700;color:var(--text-muted)}
+.admin-list{padding:0 14px 18px;display:flex;flex-direction:column}
+.admin-row{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;background:none;border:none;border-bottom:1px solid var(--border-subtle);padding:12px 10px;font:inherit;cursor:pointer;border-radius:var(--radius-sm)}
+.admin-row:hover{background:var(--sq-cream)}
+.admin-row-title{font-size:15px;font-weight:800;color:var(--sq-ink);overflow-wrap:anywhere}
+.admin-row-info{font-size:13px;font-weight:700;color:var(--text-muted)}
+.admin-chat-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 24px;border-bottom:1px solid var(--border-subtle)}
+.admin-chat-meta{font-size:14px;font-weight:700;color:var(--text-muted)}
+.admin-transcript{max-height:none}
+.chat-msg-raw{white-space:pre-wrap}
+.admin-who{display:block;font-size:11.5px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;opacity:.7;margin-bottom:4px}
 @media (max-width:640px){
-  .chat-top,.chat-log,.chat-input,.chat-history{padding-left:16px;padding-right:16px}
+  .chat-top,.chat-log,.chat-input,.chat-history,.admin-tools,.admin-chat-head,.admin-status{padding-left:16px;padding-right:16px}
+  .admin-count{margin-left:16px;margin-right:16px}
+  .admin-list{padding-left:6px;padding-right:6px}
   .chat-top-actions{flex-wrap:wrap}
   .chat-msg{max-width:100%}
 }

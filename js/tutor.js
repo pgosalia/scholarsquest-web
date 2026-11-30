@@ -6,7 +6,7 @@
   var app = document.getElementById('tutorApp');
   if (!app) return;
   var API = (app.getAttribute('data-api') || '').replace(/\/+$/, '');
-  var TOKEN_KEY = 'sqTutorToken', NAME_KEY = 'sqTutorName';
+  var TOKEN_KEY = 'sqTutorToken', NAME_KEY = 'sqTutorName', ADMIN_KEY = 'sqTutorAdmin';
 
   var signin = document.getElementById('tutorSignin');
   var loginForm = document.getElementById('tutorLoginForm');
@@ -36,13 +36,14 @@
 
   function showChat(name) {
     document.getElementById('tutorName').textContent = name || 'there';
+    document.getElementById('chatAdmin').hidden = load(ADMIN_KEY) !== '1';
     signin.hidden = true;
     chat.hidden = false;
     input.focus();
   }
 
   function signOut(message) {
-    store(TOKEN_KEY, null); store(NAME_KEY, null);
+    store(TOKEN_KEY, null); store(NAME_KEY, null); store(ADMIN_KEY, null);
     newChat();
     chat.hidden = true;
     signin.hidden = false;
@@ -87,7 +88,6 @@
   }
   function saveCurrent() {
     if (!history.length) return;
-    if (!chatId) chatId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var list = readSaved().filter(function (c) { return c.id !== chatId; });
     list.unshift({ id: chatId, title: chatTitle(history), updated: Date.now(), messages: history.slice() });
     writeSaved(list);
@@ -167,7 +167,7 @@
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (!res.ok || !data.token) throw new Error(data.error || 'Sign-in failed. Please try again.');
-        store(TOKEN_KEY, data.token); store(NAME_KEY, data.name);
+        store(TOKEN_KEY, data.token); store(NAME_KEY, data.name); store(ADMIN_KEY, data.admin ? '1' : null);
         loginForm.reset();
         showChat(data.name);
       });
@@ -443,6 +443,7 @@
 
     addBubble('user', text);
     history.push({ role: 'user', content: text });
+    if (!chatId) chatId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var bot = addBubble('bot', '');
     bot.classList.add('is-thinking');
     bot.textContent = 'Thinking…';
@@ -451,7 +452,7 @@
     fetch(API + '/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + load(TOKEN_KEY) },
-      body: JSON.stringify({ messages: history })
+      body: JSON.stringify({ messages: history, chatId: chatId })
     }).then(function (res) {
       if (res.status === 401) { signOut('Your session ended. Please sign in again.'); throw null; }
       if (!res.ok) return res.json().catch(function () { return {}; }).then(function (d) { throw new Error(d.error || 'Something went wrong.'); });
