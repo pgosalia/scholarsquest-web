@@ -19,6 +19,7 @@
   var send = document.getElementById('chatSend');
 
   var history = []; // [{role, content}] for the current chat
+  var chatId = null; // id of the current chat in saved history
   var busy = false;
 
   // sessionStorage can throw in private windows; fall back to memory.
@@ -48,11 +49,105 @@
     showError(message || '');
   }
 
-  function newChat() {
-    history = [];
-    Array.prototype.slice.call(log.querySelectorAll('.chat-msg')).forEach(function (el) { el.remove(); });
-    starters.hidden = false;
+  function clearLog() {
+    Array.prototype.slice.call(log.querySelectorAll('.chat-msg, .chat-note')).forEach(function (el) { el.remove(); });
   }
+  function newChat() {
+    history = []; chatId = null;
+    clearLog();
+    starters.hidden = false;
+    closeHistory();
+  }
+
+  // ---- Saved chats ---------------------------------------------------------
+  // Kept in this browser only (localStorage), per tutor, so nothing extra is
+  // stored on a server. Newest first, capped so storage can't fill up.
+  var MAX_SAVED = 50;
+  var historyBtn = document.getElementById('chatHistoryBtn');
+  var historyPanel = document.getElementById('chatHistory');
+  var historyList = document.getElementById('chatHistoryList');
+  function savedKey() { return 'sqTutorChats:' + (load(NAME_KEY) || 'tutor').toLowerCase(); }
+  function readSaved() {
+    try { var v = JSON.parse(localStorage.getItem(savedKey()) || '[]'); return Array.isArray(v) ? v : []; }
+    catch (e) { return []; }
+  }
+  function writeSaved(list) {
+    list = list.slice(0, MAX_SAVED);
+    for (;;) {
+      try { localStorage.setItem(savedKey(), JSON.stringify(list)); return; }
+      catch (e) {
+        if (list.length <= 1) return; // storage blocked or full; keep going without saving
+        list = list.slice(0, list.length - 1); // drop the oldest and retry
+      }
+    }
+  }
+  function chatTitle(msgs) {
+    var first = (msgs[0] && msgs[0].content || 'Chat').replace(/\s+/g, ' ').trim();
+    return first.length > 70 ? first.slice(0, 67) + '\u2026' : first;
+  }
+  function saveCurrent() {
+    if (!history.length) return;
+    if (!chatId) chatId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var list = readSaved().filter(function (c) { return c.id !== chatId; });
+    list.unshift({ id: chatId, title: chatTitle(history), updated: Date.now(), messages: history.slice() });
+    writeSaved(list);
+  }
+  function deleteSaved(id) {
+    writeSaved(readSaved().filter(function (c) { return c.id !== id; }));
+    if (id === chatId) newChat();
+    renderHistory();
+  }
+  function openSaved(id) {
+    var c = readSaved().find(function (x) { return x.id === id; });
+    if (!c || busy) return;
+    clearLog();
+    starters.hidden = true;
+    history = c.messages.slice(); chatId = c.id;
+    history.forEach(function (m) {
+      var el = addBubble(m.role === 'user' ? 'user' : 'bot', m.content);
+      if (m.role !== 'user') addActions(el, m.content);
+    });
+    closeHistory();
+    log.scrollTop = log.scrollHeight;
+    input.focus();
+  }
+  function whenLabel(t) {
+    var d = new Date(t), now = new Date();
+    if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
+  function renderHistory() {
+    var list = readSaved();
+    historyList.innerHTML = '';
+    if (!list.length) {
+      var empty = document.createElement('p');
+      empty.className = 'chat-history-empty';
+      empty.textContent = 'No saved chats yet. Chats are saved here after each answer.';
+      historyList.appendChild(empty);
+      return;
+    }
+    list.forEach(function (c) {
+      var row = document.createElement('div');
+      row.className = 'chat-history-row' + (c.id === chatId ? ' is-current' : '');
+      var open = document.createElement('button');
+      open.type = 'button'; open.className = 'chat-history-open';
+      var t = document.createElement('span'); t.className = 'chat-history-title'; t.textContent = c.title;
+      var w = document.createElement('span'); w.className = 'chat-history-when'; w.textContent = whenLabel(c.updated);
+      open.appendChild(t); open.appendChild(w);
+      open.addEventListener('click', function () { openSaved(c.id); });
+      var del = document.createElement('button');
+      del.type = 'button'; del.className = 'chat-history-del'; del.textContent = 'Delete';
+      del.setAttribute('aria-label', 'Delete chat: ' + c.title);
+      del.addEventListener('click', function () { deleteSaved(c.id); });
+      row.appendChild(open); row.appendChild(del);
+      historyList.appendChild(row);
+    });
+  }
+  function closeHistory() { historyPanel.hidden = true; historyBtn.setAttribute('aria-expanded', 'false'); }
+  historyBtn.addEventListener('click', function () {
+    if (historyPanel.hidden) { renderHistory(); historyPanel.hidden = false; historyBtn.setAttribute('aria-expanded', 'true'); }
+    else closeHistory();
+  });
 
   if (!API) {
     showError('The tutor assistant isn’t switched on yet. Check back soon.');
@@ -385,6 +480,7 @@
       if (reply) {
         history.push({ role: 'assistant', content: reply });
         addActions(bot, reply);
+        saveCurrent();
       } else {
         history.pop(); bot.remove();
       }
