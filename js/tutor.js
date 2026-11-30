@@ -61,12 +61,14 @@
   }
 
   // ---- Saved chats ---------------------------------------------------------
-  // Kept in this browser only (localStorage), per tutor, so nothing extra is
-  // stored on a server. Newest first, capped so storage can't fill up.
+  // The Worker keeps every chat, so the list follows a tutor across devices.
+  // A copy also goes in this browser (localStorage), which covers chats from
+  // before server records existed and any time the server can't be reached.
   var MAX_SAVED = 50;
   var historyBtn = document.getElementById('chatHistoryBtn');
   var historyPanel = document.getElementById('chatHistory');
   var historyList = document.getElementById('chatHistoryList');
+  var historyNote = document.getElementById('chatHistoryNote');
   function savedKey() { return 'sqTutorChats:' + (load(NAME_KEY) || 'tutor').toLowerCase(); }
   function readSaved() {
     try { var v = JSON.parse(localStorage.getItem(savedKey()) || '[]'); return Array.isArray(v) ? v : []; }
@@ -92,17 +94,27 @@
     list.unshift({ id: chatId, title: chatTitle(history), updated: Date.now(), messages: history.slice() });
     writeSaved(list);
   }
-  function deleteSaved(id) {
-    writeSaved(readSaved().filter(function (c) { return c.id !== id; }));
-    if (id === chatId) newChat();
-    renderHistory();
+  function chatsApi(path, method) {
+    return fetch(API + '/api/chats' + path, { method: method || 'GET', headers: { Authorization: 'Bearer ' + load(TOKEN_KEY) } })
+      .then(function (res) {
+        if (res.status === 401) { signOut('Your session ended. Please sign in again.'); throw null; }
+        if (!res.ok) throw new Error('chats ' + res.status);
+        return res.json();
+      });
   }
-  function openSaved(id) {
-    var c = readSaved().find(function (x) { return x.id === id; });
-    if (!c || busy) return;
+  // c is a list item: { id (chat id), key (server record, if any), title, updated, messages (local only) }
+  function deleteSaved(c) {
+    writeSaved(readSaved().filter(function (x) { return x.id !== c.id; }));
+    var done = c.key ? chatsApi('/' + encodeURIComponent(c.key), 'DELETE') : Promise.resolve();
+    done.catch(function () {}).then(function () {
+      if (c.id === chatId) newChat();
+      renderHistory();
+    });
+  }
+  function showSaved(id, messages) {
     clearLog();
     starters.hidden = true;
-    history = c.messages.slice(); chatId = c.id;
+    history = messages.slice(); chatId = id;
     history.forEach(function (m) {
       var el = addBubble(m.role === 'user' ? 'user' : 'bot', m.content);
       if (m.role !== 'user') addActions(el, m.content);
@@ -111,13 +123,20 @@
     log.scrollTop = log.scrollHeight;
     input.focus();
   }
+  function openSaved(c, row) {
+    if (busy) return;
+    if (c.messages) { showSaved(c.id, c.messages); return; }
+    row.classList.add('is-loading');
+    chatsApi('/' + encodeURIComponent(c.key)).then(function (r) { showSaved(r.chatId, r.messages); })
+      .catch(function (err) { if (err) historyNote.textContent = 'Couldn\u2019t open that chat. Try again.'; })
+      .then(function () { row.classList.remove('is-loading'); });
+  }
   function whenLabel(t) {
     var d = new Date(t), now = new Date();
     if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   }
-  function renderHistory() {
-    var list = readSaved();
+  function drawHistory(list) {
     historyList.innerHTML = '';
     if (!list.length) {
       var empty = document.createElement('p');
@@ -134,13 +153,33 @@
       var t = document.createElement('span'); t.className = 'chat-history-title'; t.textContent = c.title;
       var w = document.createElement('span'); w.className = 'chat-history-when'; w.textContent = whenLabel(c.updated);
       open.appendChild(t); open.appendChild(w);
-      open.addEventListener('click', function () { openSaved(c.id); });
+      open.addEventListener('click', function () { openSaved(c, row); });
       var del = document.createElement('button');
       del.type = 'button'; del.className = 'chat-history-del'; del.textContent = 'Delete';
       del.setAttribute('aria-label', 'Delete chat: ' + c.title);
-      del.addEventListener('click', function () { deleteSaved(c.id); });
+      del.addEventListener('click', function () { deleteSaved(c); });
       row.appendChild(open); row.appendChild(del);
       historyList.appendChild(row);
+    });
+  }
+  // Shows this browser's copy at once, then the full list from the server.
+  function renderHistory() {
+    var local = readSaved();
+    drawHistory(local);
+    historyNote.textContent = 'Loading\u2026';
+    chatsApi('').then(function (data) {
+      var seen = {};
+      var list = (data.chats || []).map(function (c) {
+        seen[c.chatId] = true;
+        return { id: c.chatId, key: c.id, title: c.title, updated: c.updated };
+      });
+      // Chats from before server records existed live only in this browser.
+      local.forEach(function (c) { if (!seen[c.id]) list.push(c); });
+      list.sort(function (a, b) { return b.updated - a.updated; });
+      drawHistory(list.slice(0, 100));
+      historyNote.textContent = 'On all your devices';
+    }).catch(function (err) {
+      if (err !== null) historyNote.textContent = 'Saved on this device only';
     });
   }
   function closeHistory() { historyPanel.hidden = true; historyBtn.setAttribute('aria-expanded', 'false'); }

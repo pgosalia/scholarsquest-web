@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "9";
+const VERSION = "10";
 const here = dirname(fileURLToPath(import.meta.url));
 const site = join(here, "..");
 const check = process.argv.includes("--check");

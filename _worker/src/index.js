@@ -4,6 +4,9 @@
 //   POST /api/login  { code }              -> { token, name, admin }
 //   POST /api/chat   { messages, chatId } + Bearer -> streamed plain-text reply
 //   GET  /api/worksheets/<id>  + Bearer   -> a PDF from the worksheet library
+//   GET  /api/chats            + Bearer   -> the signed-in tutor's own saved chats
+//   GET  /api/chats/<id>       + Bearer   -> one of their chats in full
+//   DELETE /api/chats/<id>     + Bearer   -> hides it from their list (admins still see it)
 //   GET  /api/admin/chats      + Bearer   -> every saved chat (admins only)
 //   GET  /api/admin/chats/<id> + Bearer   -> one saved chat in full (admins only)
 //
@@ -55,7 +58,7 @@ export default {
         status: allowed.includes(origin) ? 204 : 403,
         headers: {
           ...cors,
-          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+          "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type, Authorization",
           "Access-Control-Max-Age": "86400",
         },
@@ -66,6 +69,10 @@ export default {
     try {
       if (request.method === "POST" && url.pathname === "/api/login") return await login(request, env, cors);
       if (request.method === "POST" && url.pathname === "/api/chat") return await chat(request, env, cors, ctx);
+      if (request.method === "GET" && url.pathname === "/api/chats") return await myChats(request, env, cors);
+      if ((request.method === "GET" || request.method === "DELETE") && url.pathname.startsWith("/api/chats/")) {
+        return await myChat(request, env, cors, decodeURIComponent(url.pathname.slice("/api/chats/".length)));
+      }
       if (request.method === "GET" && url.pathname === "/api/admin/chats") return await adminList(request, env, cors);
       if (request.method === "GET" && url.pathname.startsWith("/api/admin/chats/")) {
         return await adminChat(request, env, cors, decodeURIComponent(url.pathname.slice("/api/admin/chats/".length)));
@@ -275,14 +282,62 @@ async function saveChat(env, session, chatId, messages) {
       updated: Date.now(),
       questions: Math.ceil(messages.length / 2),
     };
-    const record = { id: `${session.tag}:${chatId}`, ...meta, messages };
-    await env.CHATS.put(`chat:${session.tag}:${chatId}`, JSON.stringify(record), {
-      metadata: meta,
-      expirationTtl: days * 86400,
-    });
+    const expires = Math.floor(Date.now() / 1000) + days * 86400;
+    const record = { id: `${session.tag}:${chatId}`, chatId, ...meta, expires, messages };
+    await env.CHATS.put(`chat:${session.tag}:${chatId}`, JSON.stringify(record), { metadata: meta, expiration: expires });
   } catch (err) {
     console.error("Couldn't save chat", err);
   }
+}
+
+// Every saved chat's metadata, newest first.
+async function listChats(env) {
+  const chats = [];
+  let cursor;
+  do {
+    const page = await env.CHATS.list({ prefix: "chat:", cursor });
+    for (const k of page.keys) if (k.metadata) chats.push({ id: k.name.slice(5), ...k.metadata });
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor && chats.length < 10000);
+  return chats.sort((a, b) => b.updated - a.updated);
+}
+
+const CHAT_KEY = /^[\w-]{16}:[a-z0-9]{4,40}$/;
+
+// A tutor's own chats, matched by name so they survive a change of access code.
+// Deleting only hides a chat from the tutor; the record stays for admin review.
+async function myChats(request, env, cors) {
+  const session = await verify(request, env);
+  if (!session) return json({ error: "Please sign in again." }, 401, cors);
+  if (!env.CHATS) return json({ error: "Chat records aren't switched on yet." }, 503, cors);
+  const seen = new Set();
+  const chats = [];
+  for (const c of await listChats(env)) {
+    if (c.tutor !== session.name || c.hidden) continue;
+    const chatId = c.id.split(":")[1];
+    if (seen.has(chatId)) continue; // same chat continued under a newer code
+    seen.add(chatId);
+    chats.push({ id: c.id, chatId, title: c.title, updated: c.updated });
+    if (chats.length >= 100) break;
+  }
+  return json({ chats }, 200, cors);
+}
+
+async function myChat(request, env, cors, id) {
+  const session = await verify(request, env);
+  if (!session) return json({ error: "Please sign in again." }, 401, cors);
+  if (!env.CHATS) return json({ error: "Chat records aren't switched on yet." }, 503, cors);
+  const record = CHAT_KEY.test(id) ? await env.CHATS.get("chat:" + id, "json") : null;
+  if (!record || record.tutor !== session.name || record.hidden) return json({ error: "That chat wasn't found." }, 404, cors);
+  if (request.method === "DELETE") {
+    const { messages, id: _id, chatId, expires, ...meta } = record;
+    meta.hidden = true;
+    const keep = expires && expires > Date.now() / 1000 + 60 ? { expiration: expires } : { expirationTtl: 86400 };
+    await env.CHATS.put("chat:" + id, JSON.stringify({ ...record, hidden: true, hiddenAt: Date.now() }), { metadata: meta, ...keep });
+    console.log(JSON.stringify({ event: "tutor_deleted_chat", tutor: session.name, chat: id }));
+    return json({ ok: true }, 200, cors);
+  }
+  return json({ id: record.id, chatId: record.chatId || id.split(":")[1], title: record.title, updated: record.updated, messages: record.messages }, 200, cors);
 }
 
 async function requireAdmin(request, env, cors) {
@@ -296,14 +351,7 @@ async function requireAdmin(request, env, cors) {
 async function adminList(request, env, cors) {
   const { session, error } = await requireAdmin(request, env, cors);
   if (error) return error;
-  const chats = [];
-  let cursor;
-  do {
-    const page = await env.CHATS.list({ prefix: "chat:", cursor });
-    for (const k of page.keys) if (k.metadata) chats.push({ id: k.name.slice(5), ...k.metadata });
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor && chats.length < 10000);
-  chats.sort((a, b) => b.updated - a.updated);
+  const chats = await listChats(env);
   console.log(JSON.stringify({ audit: "admin_list", admin: session.name, count: chats.length }));
   return json({ chats }, 200, cors);
 }
@@ -311,7 +359,7 @@ async function adminList(request, env, cors) {
 async function adminChat(request, env, cors, id) {
   const { session, error } = await requireAdmin(request, env, cors);
   if (error) return error;
-  if (!/^[\w-]{16}:[a-z0-9]{4,40}$/.test(id)) return json({ error: "That chat wasn't found." }, 404, cors);
+  if (!CHAT_KEY.test(id)) return json({ error: "That chat wasn't found." }, 404, cors);
   const record = await env.CHATS.get("chat:" + id, "json");
   if (!record) return json({ error: "That chat wasn't found." }, 404, cors);
   console.log(JSON.stringify({ audit: "admin_view", admin: session.name, tutor: record.tutor, chat: id }));

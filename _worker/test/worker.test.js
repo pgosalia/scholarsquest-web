@@ -275,7 +275,7 @@ const fakeChatKV = () => {
   return {
     m,
     async get(k, type) { const v = m.get(k)?.value ?? null; return v && type === "json" ? JSON.parse(v) : v; },
-    async put(k, value, opts = {}) { m.set(k, { value, metadata: opts.metadata, ttl: opts.expirationTtl }); },
+    async put(k, value, opts = {}) { m.set(k, { value, metadata: opts.metadata, expiration: opts.expiration ?? Date.now() / 1000 + opts.expirationTtl }); },
     async list({ prefix }) {
       return { keys: [...m].filter(([k]) => k.startsWith(prefix)).map(([name, v]) => ({ name, metadata: v.metadata })), list_complete: true };
     },
@@ -309,7 +309,7 @@ test("saves each chat, redacted, and follow-ups update the same record", async (
     assert.equal(CHATS.m.size, 1);
     const [[key, entry]] = [...CHATS.m];
     assert.match(key, /^chat:[\w-]{16}:abc123$/);
-    assert.equal(entry.ttl, 365 * 86400);
+    assert.ok(Math.abs(entry.expiration - (Date.now() / 1000 + 365 * 86400)) < 60);
     assert.equal(entry.metadata.tutor, "Kathni");
     assert.equal(entry.metadata.questions, 2);
     const record = JSON.parse(entry.value);
@@ -346,5 +346,37 @@ test("only admins can list and read chats", async () => {
     // Taking the role away works on the next request, without signing out.
     env.TUTOR_CODES = JSON.stringify({ "k7p-ra9-mxe": "Kathni", "adm-123-xyz": "Parsh" });
     assert.equal((await get("/api/admin/chats", admin)).status, 403);
+  });
+});
+
+test("tutors see, open and delete only their own chats; admins still see deleted ones", async () => {
+  const CHATS = fakeChatKV();
+  const codes = JSON.stringify({ "k7p-ra9-mxe": "Kathni", "prn-456-abc": "Prerna", "adm-123-xyz": { name: "Parsh", role: "admin" } });
+  await withEnv({ CHATS, TUTOR_CODES: codes }, async () => {
+    const auth = async (code) => ({ Authorization: `Bearer ${(await (await post("/api/login", { code })).json()).token}` });
+    const kathni = await auth("k7p-ra9-mxe"), prerna = await auth("prn-456-abc"), admin = await auth("adm-123-xyz");
+    await (await post("/api/chat", { chatId: "kk11", messages: [{ role: "user", content: "Verbs worksheet" }] }, kathni)).text();
+    await (await post("/api/chat", { chatId: "pp22", messages: [{ role: "user", content: "Essay feedback" }] }, prerna)).text();
+    await tick();
+
+    const mine = (await (await get("/api/chats", kathni)).json()).chats;
+    assert.deepEqual(mine.map((c) => [c.chatId, c.title]), [["kk11", "Verbs worksheet"]]);
+    const one = await (await get("/api/chats/" + encodeURIComponent(mine[0].id), kathni)).json();
+    assert.equal(one.chatId, "kk11");
+    assert.equal(one.messages.length, 2);
+
+    const prernasId = (await (await get("/api/chats", prerna)).json()).chats[0].id;
+    assert.equal((await get("/api/chats/" + encodeURIComponent(prernasId), kathni)).status, 404);
+
+    const del = (id, h) => worker.fetch(new Request("https://w.example/api/chats/" + encodeURIComponent(id), { method: "DELETE", headers: { Origin: "https://scholars.quest", ...h } }), env);
+    assert.equal((await del(prernasId, kathni)).status, 404); // can't touch someone else's
+    assert.equal((await del(mine[0].id, kathni)).status, 200);
+    assert.equal((await (await get("/api/chats", kathni)).json()).chats.length, 0);
+    assert.equal((await get("/api/chats/" + encodeURIComponent(mine[0].id), kathni)).status, 404);
+
+    const all = (await (await get("/api/admin/chats", admin)).json()).chats;
+    assert.equal(all.length, 2);
+    assert.equal(all.find((c) => c.tutor === "Kathni").hidden, true);
+    assert.equal((await (await get("/api/admin/chats/" + encodeURIComponent(mine[0].id), admin)).json()).messages.length, 2);
   });
 });

@@ -142,8 +142,9 @@ an entry back to a plain name removes admin access on the next request.
 - **Size:** one message can be up to 15,000 characters; a whole chat up to 40 messages / 60,000 characters.
 - **Privacy:** email addresses, US phone numbers and SSNs are replaced with
   "[email removed]" / "[phone removed]" before Claude sees them, and the page tells the tutor.
-  Chats are kept for admin review (see Admins); deleting one from a tutor's "Previous
-  chats" list only removes their own browser copy. The page tells tutors chats are kept.
+  Chats are kept for admin review (see Admins). Tutors see their own chats in "Previous
+  chats" on any device; deleting one only hides it from them, and the admin page marks it
+  "deleted by tutor". The page tells tutors chats are kept.
 - **Admin audit:** every time an admin opens the chat list or a chat, the Worker logs
   who did it (`"audit"` lines in the Worker's logs in the Cloudflare dashboard).
 - **Content** (`src/prompt.js`): K-12-appropriate material only, no writing students'
