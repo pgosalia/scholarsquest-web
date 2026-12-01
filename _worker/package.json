@@ -5,12 +5,14 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "worksheets": "node scripts/worksheets.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0"
   },
   "devDependencies": {
+    "pdfjs-dist": "^4.10.38",
     "wrangler": "^4.169.1"
   }
 }

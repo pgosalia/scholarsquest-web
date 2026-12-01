@@ -1,4 +1,4 @@
-# Cloudflare Worker for the tutor assistant. Setup steps are in worker/README.md.
+# Cloudflare Worker for the tutor assistant. Setup steps are in _worker/README.md.
 name = "scholarsquest-tutor-assistant"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
@@ -7,6 +7,45 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 # Sites allowed to call this Worker. Add http://localhost:8000 while testing locally.
 ALLOWED_ORIGINS = "https://scholars.quest,https://www.scholars.quest"
+# Most questions one tutor can ask per day (resets at midnight UTC).
+DAILY_MESSAGES_PER_TUTOR = "150"
+# How long chat records are kept for admin review, in days.
+CHAT_RETENTION_DAYS = "365"
+
+# Guardrails. Cloudflare creates these automatically on `wrangler deploy`.
+# namespace_id is any number unique to this account's rate limiters.
+[[ratelimits]]
+name = "LOGIN_LIMITER"   # sign-in attempts per IP address
+namespace_id = "41001"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "CHAT_LIMITER"    # questions per tutor
+namespace_id = "41002"
+simple = { limit = 12, period = 60 }
+
+[[ratelimits]]
+name = "FILE_LIMITER"    # worksheet downloads per tutor
+namespace_id = "41003"
+simple = { limit = 30, period = 60 }
+
+[[kv_namespaces]]
+binding = "USAGE"        # daily question counts per tutor
+
+[[kv_namespaces]]
+binding = "CHATS"        # every tutor chat, for admin review (created on deploy)
+
+# Keeps Worker logs (including the admin audit lines) viewable in the dashboard.
+[observability]
+enabled = true
+
+# Worksheet library: private PDFs plus catalog.json. Create the bucket once with
+#   npx wrangler r2 bucket create scholarsquest-worksheets
+# then fill it with `npm run worksheets -- "<folder>"` (see README.md).
+[[r2_buckets]]
+binding = "WORKSHEETS"
+bucket_name = "scholarsquest-worksheets"
 
 # Secrets (not stored here). Set each with: npx wrangler secret put <NAME>
 #   ANTHROPIC_API_KEY, TUTOR_CODES, SESSION_SECRET
+# Admins: in TUTOR_CODES, write an admin's entry as {"name":"Kathni","role":"admin"}.
