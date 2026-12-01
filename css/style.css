@@ -345,6 +345,20 @@ textarea.textbox:focus{border-color:var(--sq-teal-500);box-shadow:0 0 0 4px var(
 .credential{background:var(--sq-cream-deep);border:1px solid #F3DEC8;border-radius:var(--radius-md);padding:18px}
 .credential .k{font-size:11px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;color:var(--text-muted);margin-bottom:6px}
 .credential .v{font-size:15px;font-weight:800;color:var(--sq-ink)}
+.team-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:28px}
+.team-card{background:var(--surface-card);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);box-shadow:var(--shadow-sm);overflow:hidden;display:flex;flex-direction:column}
+.team-photo{aspect-ratio:4/3;background:var(--sq-teal-50);overflow:hidden}
+.team-photo img{width:100%;height:100%;object-fit:cover;object-position:50% 20%;display:block}
+.team-photo-empty{display:flex;align-items:center;justify-content:center;font-family:var(--font-display);font-size:56px;font-weight:900;color:var(--sq-teal-700);letter-spacing:-.02em}
+.team-body{padding:24px 26px 26px;display:flex;flex-direction:column;flex:1}
+.team-body h3{font-size:22px;letter-spacing:-.01em;margin:0 0 4px}
+.team-role{font-size:13px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:var(--sq-pink-600);margin:0 0 14px}
+.team-tags{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;padding:0;list-style:none}
+.team-tags li{font-size:13px;font-weight:800;padding:4px 12px;border-radius:var(--radius-pill);background:var(--sq-teal-50);color:var(--sq-teal-800)}
+.team-body p{font-size:15px;font-weight:600;line-height:1.6;margin:0 0 18px}
+.team-body .credential{margin-top:auto;padding:14px 16px}
+.team-card.is-placeholder{border-style:dashed;border-color:var(--sq-grey-400)}
+.placeholder-tag{align-self:flex-start;font-size:11px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;background:var(--sq-sun-100);color:var(--sq-sun-700);border-radius:var(--radius-pill);padding:3px 10px;margin-bottom:10px}
 .how-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:24px}
 .how-card{background:var(--surface-card);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);box-shadow:var(--shadow-sm);padding:26px}
 .how-card .icon{color:var(--sq-teal-700);margin-bottom:12px}
