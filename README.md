@@ -10,7 +10,7 @@ straight into GitHub Pages. This replaces the earlier "Nocturne" dark-theme
 build that previously lived at the repo root (removed in the "Delete v3" commit).
 
 ## What's here
-- `index.html`, `math.html`, `english.html`, `about.html`, `contact.html`, `demo.html`, `login.html`, `privacy-policy.html`
+- `index.html`, `faq.html`, `math.html`, `english.html`, `about.html`, `contact.html`, `demo.html`, `login.html`, `privacy-policy.html`
 - `scheduling.html` — a redirect to `demo.html`, so the old live URL doesn't break for anyone who bookmarked it
 - `css/style.css` — the cream "Scholar's Quest" theme; all colors/spacing/shadows are CSS variables at the top, copied from the design system's tokens
 - `js/main.js` — mobile nav toggle, the testimonial carousel, the Math/English "tap a topic" definitions, footer year, and a client-side "success" state for the two placeholder forms
@@ -43,7 +43,7 @@ node _build/build.mjs          # rewrites every page in place
 node _build/build.mjs --check  # exits 1 if any page is out of date
 ```
 
-Don't hand-edit anything between the markers; it is overwritten on the next build. The output is plain HTML, so GitHub Pages still needs no build step. When `css/style.css`, `js/main.js` or an image changes under the same filename, bump `VERSION` at the top of `_build/build.mjs` and rebuild, so browsers and Cloudflare fetch the new copy. (Hero image links in `index.html`, `math.html`, `english.html` and `about.html` carry the same `?v=` by hand.)
+Don't hand-edit anything between the markers; it is overwritten on the next build. The output is plain HTML, so GitHub Pages still needs no build step. When `css/style.css`, `js/main.js` or an image changes under the same filename, bump `VERSION` at the top of `_build/build.mjs` and rebuild, so browsers and Cloudflare fetch the new copy. (Hero image links in `index.html`, `faq.html`, `math.html`, `english.html` and `about.html` carry the same `?v=` by hand.)
 
 ## Local preview
 ```
