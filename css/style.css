@@ -498,3 +498,9 @@ textarea.textbox:focus{border-color:var(--sq-teal-500);box-shadow:0 0 0 4px var(
 @media (max-width:480px){
   .btn-lg{padding:14px 24px;font-size:17px}
 }
+
+/* FAQ page: grouped question lists */
+.faq-page{max-width:var(--max-width);margin:0 auto}
+.faq-page .faq-group{font-size:clamp(20px,2.4vw,26px);margin:40px 0 16px}
+.faq-page .faq-group:first-child{margin-top:0}
+.faq-item .body a{color:var(--text-link);font-weight:800}
